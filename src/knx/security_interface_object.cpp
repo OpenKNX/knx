@@ -10,7 +10,13 @@
 #include "function_property.h"
 
 // Our FDSK. It is never changed from ETS. This is the permanent default tool key that is restored on every factory reset of the device.
-const uint8_t SecurityInterfaceObject::_fdsk[] = { 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F };
+const uint8_t SecurityInterfaceObject::_fdsk[] = {0xFF, 0xEE, 0xDD, 0xCC, 0xBB, 0xAA, 0x99, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, 0x00};
+
+const uint8_t* SecurityInterfaceObject::fdsk()
+{
+    return _fdsk;
+}
+
 uint8_t SecurityInterfaceObject::_secReport[] = { 0x00, 0x00, 0x00 };
 uint8_t SecurityInterfaceObject::_secReportCtrl[] = { 0x00, 0x00, 0x00 };
 
@@ -23,13 +29,21 @@ SecurityInterfaceObject::SecurityInterfaceObject()
             // ReadCallback of PID_LOAD_STATE_CONTROL
             [](SecurityInterfaceObject* obj, uint16_t start, uint8_t count, uint8_t* data) -> uint8_t {
                 if (start == 0)
+                {
+                    // 03_03_07 3.4.4.1: element index 0 answers with the current number of elements (two octets).
+                    // Returning 1 without writing it sent whatever the response buffer happened to hold.
+                    uint16_t currentNoOfElements = 1;
+                    pushWord(currentNoOfElements, data);
                     return 1;
+                }
 
                 data[0] = obj->_state;
                 return 1;
             },
             // WriteCallback of PID_LOAD_STATE_CONTROL
             [](SecurityInterfaceObject* obj, uint16_t start, uint8_t count, const uint8_t* data) -> uint8_t {
+                // see TableObject: drop a short LE_ADDITIONAL_LOAD_CONTROLS write to avoid an OOB read past the payload
+                if (count == 0 || (count < 8 && data[0] == LE_ADDITIONAL_LOAD_CONTROLS)) return 1;
                 obj->loadEvent(data);
                 return 1;
             }),
@@ -161,6 +175,23 @@ SecurityInterfaceObject::SecurityInterfaceObject()
         new DataProperty( PID_TOOL_SEQUENCE_NUMBER_SENDING, true, PDT_GENERIC_06, 1, ReadLv3 | WriteLv0 ) // Updated by our device accordingly (non-standardized!)
     };
     initializeProperties(sizeof(properties), properties);
+
+    // Access Policies according to KNX 3/5/1 clause 6.3 and AN193.
+    // All other properties keep the default policy 3FF/0CC.
+    property(PID_LOAD_STATE_CONTROL)->policy(Policy::SecCtrl);
+    property(PID_SECURITY_MODE)->policy(Policy::SecCtrl);
+    property(PID_P2P_KEY_TABLE)->policy(Policy::ToolOnly);
+    property(PID_GRP_KEY_TABLE)->policy(Policy::ToolOnly);
+    property(PID_SECURITY_INDIVIDUAL_ADDRESS_TABLE)->policy(Policy::ToolOnly);
+    property(PID_SECURITY_FAILURES_LOG)->policy(Policy::Log);
+    property(PID_TOOL_KEY)->policy(Policy::ToolWrite);
+    property(PID_SECURITY_REPORT)->policy(Policy::Log);
+    property(PID_SECURITY_REPORT_CONTROL)->policy(Policy::ToolOnly);
+    property(PID_SEQUENCE_NUMBER_SENDING)->policy(Policy::ToolOnly);
+    property(PID_ZONE_KEY_TABLE)->policy(Policy::ToolOnly);
+    property(PID_GO_SECURITY_FLAGS)->policy(Policy::ToolOnly);
+    property(PID_ROLE_TABLE)->policy(Policy::SecCtrl);                    // 15F/04C (AN193 2.2.4.6)
+    property(PID_TOOL_SEQUENCE_NUMBER_SENDING)->policy(Policy::ToolOnly); // non-standardized, treated like PID_SEQUENCE_NUMBER_SENDING
 }
 
 uint8_t* SecurityInterfaceObject::save(uint8_t* buffer)
