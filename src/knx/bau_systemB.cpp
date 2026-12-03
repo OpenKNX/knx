@@ -14,6 +14,29 @@ enum NmReadSerialNumberType
 static constexpr auto kFunctionPropertyResultBufferMaxSize = 0xFF;
 static constexpr auto kRestartProcessTime = 3;
 
+// Largest property value a response can carry: propertyValueReadResponse builds frame(5 + length) and the
+// extended response frame(9 + length); both must stay within the CemiFrame buffer.
+static constexpr uint8_t kPropertyValueReadMax = 249;
+static constexpr uint8_t kPropertyValueExtReadMax = 245;
+
+// A property write may not claim more element data than the received payload carries: DataProperty::write()
+// copies count * ElementSize() octets from the payload and only clamps the count against its maximum.
+// Start index 0 writes the element count (2 octets), not elements.
+static bool propertyPayloadFits(const Property* prop, uint16_t startIndex, uint8_t count, uint32_t length)
+{
+    if (startIndex == 0)
+        return length >= 2;
+
+    return (uint32_t)count * prop->ElementSize() <= length;
+}
+
+// LE_ADDITIONAL_LOAD_CONTROLS on PID_LOAD_STATE_CONTROL is read as 8 octets by the load state machine, while the
+// PDT_CONTROL element size reports 1 -> a shorter payload would be read past its end.
+static bool loadControlTooShort(uint8_t propertyId, const uint8_t* data, uint32_t length)
+{
+    return propertyId == PID_LOAD_STATE_CONTROL && length >= 1 && data[0] == LE_ADDITIONAL_LOAD_CONTROLS && length < 8;
+}
+
 BauSystemB::BauSystemB(Platform& platform): _memory(platform, _deviceObj),
      _appProgram(_memory),
     _platform(platform)
@@ -293,7 +316,11 @@ void BauSystemB::propertyValueWriteIndication(Priority priority, HopCountType ho
 {
     InterfaceObject* obj = getInterfaceObject(objectIndex);
     if(obj)
-        obj->writeProperty((PropertyID)propertyId, startIndex, data, numberOfElements);
+    {
+        Property* prop = obj->property((PropertyID)propertyId);
+        if (!loadControlTooShort(propertyId, data, length) && (prop == nullptr || propertyPayloadFits(prop, startIndex, numberOfElements, length)))
+            obj->writeProperty((PropertyID)propertyId, startIndex, data, numberOfElements);
+    }
     propertyValueReadIndication(priority, hopType, asap, secCtrl, objectIndex, propertyId, numberOfElements, startIndex);
 }
 
@@ -304,7 +331,13 @@ void BauSystemB::propertyValueExtWriteIndication(Priority priority, HopCountType
 
     InterfaceObject* obj = getInterfaceObject(objectType, objectInstance);
     if(obj)
-        obj->writeProperty((PropertyID)propertyId, startIndex, data, numberOfElements);
+    {
+        Property* prop = obj->property((PropertyID)propertyId);
+        if (loadControlTooShort(propertyId, data, length) || (prop != nullptr && !propertyPayloadFits(prop, startIndex, numberOfElements, length)))
+            returnCode = ReturnCodes::DataOverflow;
+        else
+            obj->writeProperty((PropertyID)propertyId, startIndex, data, numberOfElements);
+    }
     else
         returnCode = ReturnCodes::AddressVoid;
 
@@ -335,14 +368,25 @@ void BauSystemB::propertyValueReadIndication(Priority priority, HopCountType hop
     {
         uint8_t elementSize = obj->propertySize((PropertyID)propertyId);
         if (startIndex > 0)
-            size = elementSize * numberOfElements;
+        {
+            // Computed in 16 bit: in 8 bit the product wrapped, sized the stack array too small and
+            // readProperty() wrote past it. A value that does not fit the response is answered with zero
+            // elements and no data (03_03_07 3.4.4.1 p.63).
+            uint16_t total = (uint16_t)elementSize * numberOfElements;
+            if (total > kPropertyValueReadMax)
+            {
+                elementCount = 0;
+                total = 0;
+            }
+            size = (uint8_t)total;
+        }
         else
             size = sizeof(uint16_t); // size of property array entry 0 which contains the current number of elements
     }
     else
         elementCount = 0;
 
-    uint8_t data[size];
+    uint8_t data[size > 0 ? size : 1]; // a zero-length array is undefined
     if(obj)
         obj->readProperty((PropertyID)propertyId, startIndex, elementCount, data);
     
@@ -363,14 +407,25 @@ void BauSystemB::propertyValueExtReadIndication(Priority priority, HopCountType 
     {
         uint8_t elementSize = obj->propertySize((PropertyID)propertyId);
         if (startIndex > 0)
-            size = elementSize * numberOfElements;
+        {
+            // Computed in 16 bit: in 8 bit the product wrapped, sized the stack array too small and
+            // readProperty() wrote past it. A value that does not fit the response is answered with zero
+            // elements and no data (03_03_07 3.4.4.1 p.63).
+            uint16_t total = (uint16_t)elementSize * numberOfElements;
+            if (total > kPropertyValueExtReadMax)
+            {
+                elementCount = 0;
+                total = 0;
+            }
+            size = (uint8_t)total;
+        }
         else
             size = sizeof(uint16_t); // size of propert array entry 0 which is the size
     }
     else
         elementCount = 0;
 
-    uint8_t data[size];
+    uint8_t data[size > 0 ? size : 1]; // a zero-length array is undefined
     if(obj)
         obj->readProperty((PropertyID)propertyId, startIndex, elementCount, data);
 
@@ -715,7 +770,13 @@ void BauSystemB::propertyValueWrite(ObjectType objectType, uint8_t objectInstanc
 {
     InterfaceObject* obj =  getInterfaceObject(objectType, objectInstance);
     if(obj)
-        obj->writeProperty((PropertyID)propertyId, startIndex, data, numberOfElements);
+    {
+        Property* prop = obj->property((PropertyID)propertyId);
+        if (loadControlTooShort(propertyId, data, length) || (prop != nullptr && !propertyPayloadFits(prop, startIndex, numberOfElements, length)))
+            numberOfElements = 0;
+        else
+            obj->writeProperty((PropertyID)propertyId, startIndex, data, numberOfElements);
+    }
     else
         numberOfElements = 0;
 }
