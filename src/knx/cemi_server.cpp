@@ -239,7 +239,9 @@ void CemiServer::handleMPropRead(CemiFrame& frame, uint8_t channelId)
 #ifdef KNX_LOG_TUNNELING
     print("M_PropRead_req: ");
 #endif
-    
+
+    // Drop a request shorter than the 7-octet M_PropRead header before data()[1..6] is read.
+    if (frame.dataLength() < 7) return;
     uint16_t objectType;
     popWord(objectType, &frame.data()[1]);
     uint8_t objectInstance = frame.data()[3];
@@ -270,15 +272,19 @@ void CemiServer::handleMPropRead(CemiFrame& frame, uint8_t channelId)
     // so that the device and the cEMI client/server connection(tunnel) can operate simultaneously.
     // KNX IP Interfaces which offer multiple simultaneous tunnel connections seem to operate the same way.
     // Each tunnel has its own cEMI client address which is based on the main device address.
-    if (((ObjectType) objectType == OT_DEVICE) && 
+    // Only patch the actual address element (startIndex != 0). A start_index==0 read returns the element
+    // COUNT (2 bytes); patching data[0] there corrupts the count the client reads (e.g. 0x0A01 not 0x0001).
+    if (data &&
+                        ((ObjectType) objectType == OT_DEVICE) &&
                         (propertyId == PID_DEVICE_ADDR) &&
-                        (numberOfElements == 1))
+                        (numberOfElements == 1) && startIndex != 0)
     {
         data[0] = (uint8_t) (_clientAddress & 0xFF);
     }
-    else if (((ObjectType) objectType == OT_DEVICE) && 
+    else if (data &&
+                        ((ObjectType) objectType == OT_DEVICE) &&
                         (propertyId == PID_SUBNET_ADDR) &&
-                        (numberOfElements == 1))
+                        (numberOfElements == 1) && startIndex != 0)
     {
         data[0] = (uint8_t) ((_clientAddress >> 8) & 0xFF);
     }
@@ -329,6 +335,9 @@ void CemiServer::handleMPropWrite(CemiFrame& frame, uint8_t channelId)
 {
     print("M_PropWrite_req: "); 
 
+    // Drop a request shorter than the 7-octet M_PropWrite header before data()[1..6] is read.
+    // A 7-octet request without data (the ETS writability probe) is still answered.
+    if (frame.dataLength() < 7) return;
     uint16_t objectType;
     popWord(objectType, &frame.data()[1]);
     uint8_t objectInstance = frame.data()[3];
@@ -337,6 +346,7 @@ void CemiServer::handleMPropWrite(CemiFrame& frame, uint8_t channelId)
     uint16_t startIndex = frame.data()[6] | ((frame.data()[5]&0x0F)<<8);
     uint8_t* requestData = &frame.data()[7];
     uint32_t requestDataSize = frame.dataLength() - 7;
+    uint8_t errorCode = 0; // cEMI error code for the M_PropWrite.con; 0 = success (03_06_03 cEMI 4.1.7.3.7.3 p.109)
 
     print("ObjType: ");
     print(objectType, DEC);
@@ -352,32 +362,47 @@ void CemiServer::handleMPropWrite(CemiFrame& frame, uint8_t channelId)
     printHex(" -> data: ", requestData, requestDataSize);
 
     // Patch request for device address in device object
-    if (((ObjectType) objectType == OT_DEVICE) && 
+    if (((ObjectType) objectType == OT_DEVICE) &&
                         (propertyId == PID_DEVICE_ADDR) &&
                         (numberOfElements == 1))
     {
-        // Temporarily store new cEMI client address in memory
-        // We also be sent back if the client requests it again
-        _clientAddress = (_clientAddress & 0xFF00) | requestData[0];
-        print("cEMI client address: ");
-        println(_clientAddress, HEX);
+        // ETS probes writability with a 7-octet request without data before the real write. Guard the
+        // dereference of requestData[0], not the branch: the probe must still get the positive answer.
+        if (requestDataSize >= 1)
+        {
+            // Temporarily store new cEMI client address in memory
+            // We also be sent back if the client requests it again
+            _clientAddress = (_clientAddress & 0xFF00) | requestData[0];
+            print("cEMI client address: ");
+            println(_clientAddress, HEX);
+        }
     }
-    else if (((ObjectType) objectType == OT_DEVICE) && 
+    else if (((ObjectType) objectType == OT_DEVICE) &&
                         (propertyId == PID_SUBNET_ADDR) &&
                         (numberOfElements == 1))
     {
-        // Temporarily store new cEMI client address in memory
-        // We also be sent back if the client requests it again
-        _clientAddress = (_clientAddress & 0x00FF) | (requestData[0] << 8);
-        print("cEMI client address: ");
-        println(_clientAddress, HEX);
-    }            
+        // Same as above: the size check guards the dereference, not the branch.
+        if (requestDataSize >= 1)
+        {
+            // Temporarily store new cEMI client address in memory
+            // We also be sent back if the client requests it again
+            _clientAddress = (_clientAddress & 0x00FF) | (requestData[0] << 8);
+            print("cEMI client address: ");
+            println(_clientAddress, HEX);
+        }
+    }
     else
     {
-        _bau.propertyValueWrite((ObjectType)objectType, objectInstance, propertyId, numberOfElements, startIndex, requestData, requestDataSize);
+        // KNX 03_06_03 cEMI 4.1.7.3.7.3 p.109: report Void_DP for a property or object that does not exist
+        // instead of the generic Illegal_Command. Index/count/type failures are signalled by the stack through
+        // numberOfElements=0 (caught below).
+        if (_bau.property((ObjectType)objectType, objectInstance, propertyId) == nullptr)
+            errorCode = Void_DP;
+        else
+            _bau.propertyValueWrite((ObjectType)objectType, objectInstance, propertyId, numberOfElements, startIndex, requestData, requestDataSize);
     }
 
-    if (numberOfElements)
+    if (errorCode == 0 && numberOfElements)
     {
         // Prepare positive response
         uint8_t responseData[7];
@@ -398,7 +423,7 @@ void CemiServer::handleMPropWrite(CemiFrame& frame, uint8_t channelId)
         // Prepare negative response
         uint8_t responseData[7 + 1];
         memcpy(responseData, frame.data(), sizeof(responseData));
-        responseData[7] = Illegal_Command; // Set cEMI error code
+        responseData[7] = errorCode ? errorCode : Illegal_Command; // specific cause if known, else generic
         responseData[5] = 0; // Set Number of elements to zero
 
         printHex(" <- error: ", &responseData[7], 1);
