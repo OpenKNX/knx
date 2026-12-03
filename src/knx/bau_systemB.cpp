@@ -282,7 +282,9 @@ void BauSystemB::propertyExtDescriptionReadIndication(Priority priority, HopCoun
     if (obj)
         obj->readPropertyDescription(pid, pidx, writeEnable, type, numberOfElements, access);
 
-    applicationLayer().propertyExtDescriptionReadResponse(AckRequested, priority, hopType, asap, secCtrl, objectType, objectInstance, propertyId, propertyIndex,
+    // Answer with the PID and index readPropertyDescription() resolved, as the non-extended handler does:
+    // echoing the request reported PID 0 for a read by index.
+    applicationLayer().propertyExtDescriptionReadResponse(AckRequested, priority, hopType, asap, secCtrl, objectType, objectInstance, pid, pidx,
         descriptionType, writeEnable, type, numberOfElements, access);
 }
 

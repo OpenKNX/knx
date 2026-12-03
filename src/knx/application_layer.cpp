@@ -595,8 +595,10 @@ void ApplicationLayer::propertyValueReadRequest(AckType ack, Priority priority, 
     data = pushByte(objectIndex, data);
     data = pushByte(propertyId, data);
     pushWord(startIndex & 0xfff, data);
-    *data &= ((numberOfElements & 0xf) << 4);
-    
+    // The element count goes into the high nibble of the octet that already holds the top bits of the
+    // start index: OR, not AND (AND cleared it, so every request asked for 0 elements).
+    *data |= ((numberOfElements & 0xf) << 4);
+
     individualSend(ack, hopType, priority, asap, apdu, secCtrl);
 }
 
@@ -1082,6 +1084,7 @@ void ApplicationLayer::individualIndication(HopCountType hopType, Priority prior
         }
         case PropertyValueRead:
         {
+            if (apdu.length() < 5) break; // object index, PID, count and start index at data[1..4]
             uint16_t startIndex;
             popWord(startIndex, data + 3);
             startIndex &= 0xfff;
@@ -1090,6 +1093,7 @@ void ApplicationLayer::individualIndication(HopCountType hopType, Priority prior
         }
         case PropertyValueResponse:
         {
+            if (apdu.length() < 5) break; // object index, PID, count and start index at data[1..4], payload from data+5
             uint16_t startIndex;
             popWord(startIndex, data + 3);
             startIndex &= 0xfff;
@@ -1099,6 +1103,7 @@ void ApplicationLayer::individualIndication(HopCountType hopType, Priority prior
         }
         case PropertyValueWrite:
         {
+            if (apdu.length() < 5) break; // object index, PID, count and start index at data[1..4], payload from data+5
             uint16_t startIndex;
             popWord(startIndex, data + 3);
             startIndex &= 0xfff;
@@ -1108,6 +1113,7 @@ void ApplicationLayer::individualIndication(HopCountType hopType, Priority prior
         }
         case PropertyValueExtRead:
         {
+            if (apdu.length() < 9) break; // object type/instance, PID, count and start index at data[1..8]
             ObjectType objectType = (ObjectType)(((data[1] & 0xff) << 8) | (data[2] & 0xff));
             uint8_t objectInstance = ((data[3] & 0xff) << 4) | ((data[4] & 0xff) >> 4);
             uint16_t propertyId = ((data[4] & 0xf) << 8) | (data[5] & 0xff);
@@ -1119,6 +1125,7 @@ void ApplicationLayer::individualIndication(HopCountType hopType, Priority prior
         case PropertyValueExtWriteCon:
         case PropertyValueExtWriteUnCon:
         {
+            if (apdu.length() < 9) break; // object type/instance, PID, count and start index at data[1..8], payload from data+9
             ObjectType objectType = (ObjectType)(((data[1] & 0xff) << 8) | (data[2] & 0xff));
             uint8_t objectInstance = ((data[3] & 0xff) << 4) | ((data[4] & 0xff) >> 4);
             uint16_t propertyId = ((data[4] & 0xf) << 8) | (data[5] & 0xff);
@@ -1154,20 +1161,24 @@ void ApplicationLayer::individualIndication(HopCountType hopType, Priority prior
             break;
         }
         case PropertyDescriptionRead:
+            if (apdu.length() < 4) break; // object index, PID and property index at data[1..3]
             _bau.propertyDescriptionReadIndication(priority, hopType, tsap, secCtrl, data[1], data[2], data[3]);
             break;
         case PropertyExtDescriptionRead:
         {
+            // 8-octet APDU: description type (4 bit) and property index (12 bit) share data[6..7]
+            if (apdu.length() < 8) break;
             ObjectType objectType = (ObjectType)(((data[1] & 0xff) << 8) | (data[2] & 0xff));
             uint16_t objectInstance = ((data[3] & 0xff) << 4) | ((data[4] & 0xf0) >> 4);
             uint16_t propertyId = ((data[4] & 0x0f) << 8) | (data[5] & 0xff);
             uint8_t descriptionType = (data[6] & 0xf0) >> 4;
-            uint16_t propertyIndex = ((data[7] & 0x0f) << 8) | (data[8] & 0xff);
+            uint16_t propertyIndex = ((data[6] & 0x0f) << 8) | (data[7] & 0xff);
 
             _bau.propertyExtDescriptionReadIndication(priority, hopType, tsap, secCtrl, objectType, objectInstance, propertyId, descriptionType, propertyIndex);
             break;
         }
         case PropertyDescriptionResponse:
+            if (apdu.length() < 8) break; // read up to data[7]
             _bau.propertyDescriptionReadAppLayerConfirm(priority, hopType, tsap, secCtrl, data[1], data[2], data[3],
                 (data[4] & 0x80) > 0, data[4] & 0x3f, getWord(data + 5) & 0xfff, data[7]);
             break;
@@ -1287,6 +1298,7 @@ void ApplicationLayer::individualConfirm(AckType ack, HopCountType hopType, Prio
             break;
         case PropertyValueRead:
         {
+            if (apdu.length() < 5) break; // object index, PID, count and start index at data[1..4]
             uint16_t startIndex;
             popWord(startIndex, data + 3);
             startIndex &= 0xfff;
@@ -1296,6 +1308,7 @@ void ApplicationLayer::individualConfirm(AckType ack, HopCountType hopType, Prio
         }
         case PropertyValueResponse:
         {
+            if (apdu.length() < 5) break; // object index, PID, count and start index at data[1..4], payload from data+5
             uint16_t startIndex;
             popWord(startIndex, data + 3);
             startIndex &= 0xfff;
@@ -1305,6 +1318,7 @@ void ApplicationLayer::individualConfirm(AckType ack, HopCountType hopType, Prio
         }
         case PropertyValueWrite:
         {
+            if (apdu.length() < 5) break; // object index, PID, count and start index at data[1..4], payload from data+5
             uint16_t startIndex;
             popWord(startIndex, data + 3);
             startIndex &= 0xfff;
@@ -1313,12 +1327,15 @@ void ApplicationLayer::individualConfirm(AckType ack, HopCountType hopType, Prio
             break;
         }
         case PropertyDescriptionRead:
+            if (apdu.length() < 4) break;
             _bau.propertyDescriptionReadLocalConfirm(ack, priority, hopType, tsap, secCtrl, data[1], data[2], data[3], status);
             break;
         case PropertyExtDescriptionRead:
+            if (apdu.length() < 4) break;
             _bau.propertyExtDescriptionReadLocalConfirm(ack, priority, hopType, tsap, secCtrl, data[1], data[2], data[3], status);
             break;
         case PropertyDescriptionResponse:
+            if (apdu.length() < 8) break;
             _bau.propertyDescriptionReadResponseConfirm(ack, priority, hopType, tsap, secCtrl, data[1], data[2], data[3],
                 (data[4] & 0x80) > 0, data[4] & 0x3f, getWord(data + 5) & 0xfff, data[7], status);
             break;
