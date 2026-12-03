@@ -74,7 +74,9 @@ class CemiFrame
     bool valid() const;
 
   private:
-    uint8_t buffer[0xff + NPDU_LPDU_DIFF] = {0}; //only valid of add info is zero
+    // Sized with APDU_LPDU_DIFF: CemiFrame(apduLength) clears and fills up to apduLength + APDU_LPDU_DIFF octets,
+    // so with NPDU_LPDU_DIFF a maximum APDU wrote one octet past the buffer. Only valid if add info is zero.
+    uint8_t buffer[0xff + APDU_LPDU_DIFF] = {0};
     uint8_t* _data = 0;
     uint8_t* _ctrl1 = 0;
     NPDU _npdu;
