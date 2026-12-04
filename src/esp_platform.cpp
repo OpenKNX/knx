@@ -7,18 +7,11 @@
 
 #include "knx/bits.h"
 
-#ifndef KNX_SERIAL
-#define KNX_SERIAL Serial
-#endif
-
 EspPlatform::EspPlatform()
-#ifndef KNX_NO_DEFAULT_UART
-    : ArduinoPlatform(&KNX_SERIAL)
-#endif
 {
 }
 
-EspPlatform::EspPlatform( HardwareSerial* s) : ArduinoPlatform(s)
+EspPlatform::EspPlatform(TPUart::Interface::Abstract* interface) : ArduinoPlatform(interface)
 {
 }
 
