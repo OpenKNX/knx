@@ -8,7 +8,7 @@ class EspPlatform : public ArduinoPlatform
 {
   public:
     EspPlatform();
-    EspPlatform(HardwareSerial* s);
+    EspPlatform(TPUart::Interface::Abstract* interface);
 
     // ip stuff
     uint32_t currentIpAddress() override;
