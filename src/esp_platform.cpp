@@ -7,18 +7,11 @@
 
 #include "knx/bits.h"
 
-#ifndef KNX_SERIAL
-#define KNX_SERIAL Serial
-#endif
-
 EspPlatform::EspPlatform()
-#ifndef KNX_NO_DEFAULT_UART
-    : ArduinoPlatform(&KNX_SERIAL)
-#endif
 {
 }
 
-EspPlatform::EspPlatform( HardwareSerial* s) : ArduinoPlatform(s)
+EspPlatform::EspPlatform(TPUart::Interface::Abstract* interface) : ArduinoPlatform(interface)
 {
 }
 
@@ -99,7 +92,6 @@ int EspPlatform::readBytesMultiCast(uint8_t * buffer, uint16_t maxLen)
 bool EspPlatform::sendBytesUniCast(uint32_t addr, uint16_t port, uint8_t* buffer, uint16_t len)
 {
     IPAddress ucastaddr(htonl(addr));
-    println("sendBytesUniCast endPacket fail");
     if(_udp.beginPacket(ucastaddr, port) == 1) {
         _udp.write(buffer, len);
         if(_udp.endPacket() == 0) println("sendBytesUniCast endPacket fail");
