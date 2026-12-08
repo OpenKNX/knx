@@ -19,6 +19,6 @@
         "url": "https://github.com/OpenKNX/knx"
     },
     "dependencies": {
-        "TPUart": "https://github.com/OpenKNX/tpuart#2.0.0"
+        "TPUart": "https://github.com/OpenKNX/tpuart#2.1.0"
     }
 }
