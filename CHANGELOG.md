@@ -6,6 +6,7 @@
 - Change: `TPUart::DataLinkLayer` is created on first access (`getTPUart()`, `enabled()`), because it needs its interface at construction. The interface must be set on the platform before the first access (before `getTPUart()` / `enabled()`, i.e. before `knx.start()`)
 - Fix: telegrams flagged invalid by TPUart (CRC error, truncated) are no longer passed to the stack, and a TX confirmation is only positive without BCU NACK
 - Fix: RP2040 with W5500 sent no routing multicast (TP -> IP) in networks without a default gateway. The multicast is now sent on the KNX interface with TTL 16 (default of `PID_TTL`, before 255)
+- Remove the knxprod files from `examples/knx-demo`. The xml files stay
 
 ## v2.4.0 - 2026-08-14
 
