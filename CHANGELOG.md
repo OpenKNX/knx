@@ -1,10 +1,11 @@
 # Changelog
 
-## v2.5.0 - 2026-11-13
+## v2.5.0 - 2026-12-22
 
 - Update TPUart dependency to version 2.1.0 and use the new 2.x API directly (no `KOMPAT` layer): `TpUartDataLinkLayer` calls `begin(BcuType)`, `loop()`, `registerFrameCallback()`, `isBusMonitor()` and `pushTransmitQueue(const uint8_t*, size_t)`; the acknowledge callback returns `TPUart::AckType`
 - Change: `TPUart::DataLinkLayer` is created on first access (`getTPUart()`, `enabled()`), because it needs its interface at construction. The interface must be set on the platform before the first access (before `getTPUart()` / `enabled()`, i.e. before `knx.start()`)
 - Fix: telegrams flagged invalid by TPUart (CRC error, truncated) are no longer passed to the stack, and a TX confirmation is only positive without BCU NACK
+- Fix: RP2040 with W5500 sent no routing multicast (TP -> IP) in networks without a default gateway. The multicast is now sent on the KNX interface with TTL 16 (default of `PID_TTL`, before 255)
 
 ## v2.4.0 - 2026-08-14
 

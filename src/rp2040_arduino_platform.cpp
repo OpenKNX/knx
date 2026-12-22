@@ -280,7 +280,8 @@ bool RP2040ArduinoPlatform::sendBytesMultiCast(uint8_t* buffer, uint16_t len)
     // printHex("<- ",buffer, len);
 
     // ToDo: check if Ethernet is able to receive, return false if not
-    _udp.beginPacket(mcastaddr, _port);
+    // select the interface explicitly: beginPacket() uses the lwIP default netif, which is not set for a W5500 without gateway
+    _udp.beginPacketMulticast(mcastaddr, _port, KNX_NETIF.localIP(), 16); // TTL 16 = default of PID_TTL
     _udp.write(buffer, len);
     _udp.endPacket();
     return true;
