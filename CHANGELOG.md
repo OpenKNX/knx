@@ -1,5 +1,10 @@
 # Changelog
 
+## v1dev (replace this with version and date when releasing to v1)
+
+- Fix: the ESP8266 platform builds again. `EspPlatform` takes a `TPUart::Interface::Abstract*` instead of a `HardwareSerial*` like `Esp32Platform`, the default constructor no longer sets `KNX_SERIAL` (broken since the new TPUart implementation)
+- Fix: no false "endPacket fail" message from `sendBytesUniCast` on ESP8266
+
 ## v2.5.0 - 2026-12-22
 
 - Update TPUart dependency to version 2.1.0 and use the new 2.x API directly (no `KOMPAT` layer): `TpUartDataLinkLayer` calls `begin(BcuType)`, `loop()`, `registerFrameCallback()`, `isBusMonitor()` and `pushTransmitQueue(const uint8_t*, size_t)`; the acknowledge callback returns `TPUart::AckType`
