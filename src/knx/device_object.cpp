@@ -297,7 +297,8 @@ void DeviceObject::rfDomainAddress(uint8_t* value)
 uint8_t DeviceObject::defaultHopCount()
 {
     Property* prop = property(PID_ROUTING_COUNT);
-    uint8_t value;
+    // Property::read(uint8_t&) leaves the argument untouched when the property holds no elements.
+    uint8_t value = 6 << 4;
     prop->read(value);
     return (value >> 4) & 0x07;
 }
