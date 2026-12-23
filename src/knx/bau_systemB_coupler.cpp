@@ -30,6 +30,7 @@ ApplicationLayer& BauSystemBCoupler::applicationLayer()
 void BauSystemBCoupler::loop()
 {
     _transLayer.loop();
+    processPendingRestart();
 #ifdef USE_DATASECURE
     _appLayer.loop();
 #endif
@@ -56,5 +57,14 @@ void BauSystemBCoupler::doMasterReset(EraseCode eraseCode, uint8_t channel)
 
 #ifdef USE_DATASECURE
     _secIfObj.masterReset(eraseCode, channel);
+#endif
+}
+
+bool BauSystemBCoupler::securityModeEnabled()
+{
+#ifdef USE_DATASECURE
+    return _secIfObj.isSecurityModeEnabled();
+#else
+    return false;
 #endif
 }

@@ -1,7 +1,7 @@
 #include "bau_systemB.h"
 #include "bits.h"
-#include <string.h>
 #include <stdio.h>
+#include <string.h>
 
 enum NmReadSerialNumberType
 {
@@ -13,10 +13,15 @@ enum NmReadSerialNumberType
 
 static constexpr auto kFunctionPropertyResultBufferMaxSize = 0xFF;
 static constexpr auto kRestartProcessTime = 3;
+static constexpr uint8_t kRestartErrorAccessDenied = 0x01; // A_Restart_Response error code "access denied"
+// Time between accepting an A_Restart and actually restarting. The stack keeps running in this time, so the
+// TL ack and the A_Restart_Response (master reset) are sent on the bus before the device restarts.
+static constexpr uint32_t kRestartDeferTime = 500;
 
-BauSystemB::BauSystemB(Platform& platform): _memory(platform, _deviceObj),
-     _appProgram(_memory),
-    _platform(platform)
+BauSystemB::BauSystemB(Platform &platform)
+    : _memory(platform, _deviceObj),
+      _appProgram(_memory),
+      _platform(platform)
 {
     _memory.addSaveRestore(&_appProgram);
 }
@@ -31,71 +36,98 @@ void BauSystemB::writeMemory()
     _memory.writeMemory();
 }
 
-Platform& BauSystemB::platform()
+Platform &BauSystemB::platform()
 {
     return _platform;
 }
 
-ApplicationProgramObject& BauSystemB::parameters()
+ApplicationProgramObject &BauSystemB::parameters()
 {
     return _appProgram;
 }
 
-DeviceObject& BauSystemB::deviceObject()
+DeviceObject &BauSystemB::deviceObject()
 {
     return _deviceObj;
 }
 
+bool BauSystemB::securityModeEnabled()
+{
+    return false;
+}
+
+bool BauSystemB::memoryAccessPermitted(const SecurityControl& secCtrl, AccessType type)
+{
+    // All standard memory areas (address table, association table, group object table,
+    // application program, parameters) have the Access Policy 3FF/0CC (AN193 2.2.4.6).
+    if (isPermitted(Policy::Default, securityModeEnabled(), secCtrl, type))
+        return true;
+
+    println(type == AccessType::Write ? "Memory write denied by access policy" : "Memory read denied by access policy");
+    return false;
+}
+
+bool BauSystemB::propertyAccessPermitted(InterfaceObject* obj, uint8_t propertyId, const SecurityControl& secCtrl, AccessType type)
+{
+    // Non-existing objects or properties are handled by the normal error handling
+    if (obj == nullptr)
+        return true;
+
+    Property* prop = obj->property((PropertyID)propertyId);
+    if (prop == nullptr)
+        return true;
+
+    if (isPermitted(prop->policy(), securityModeEnabled(), secCtrl, type))
+        return true;
+
+    print("Property access denied by access policy. PID: ");
+    print(propertyId);
+    println(type == AccessType::Write ? " (write)" : " (read)");
+    return false;
+}
+
 uint8_t BauSystemB::checkmasterResetValidity(EraseCode eraseCode, uint8_t channel)
 {
-    static constexpr uint8_t successCode = 0x00; // Where does this come from? It is the code for "success".
+    static constexpr uint8_t successCode = 0x00;      // Where does this come from? It is the code for "success".
     static constexpr uint8_t invalidEraseCode = 0x02; // Where does this come from? It is the error code for "unspported erase code".
 
     switch (eraseCode)
     {
-        case EraseCode::ConfirmedRestart:
-        {
+        case EraseCode::ConfirmedRestart: {
             println("Confirmed restart requested.");
             return successCode;
         }
-        case EraseCode::ResetAP:
-        {
+        case EraseCode::ResetAP: {
             // TODO: increase download counter except for confirmed restart (PID_DOWNLOAD_COUNTER)
             println("ResetAP requested. Not implemented yet.");
             return successCode;
         }
-        case EraseCode::ResetIA:
-        {
+        case EraseCode::ResetIA: {
             // TODO: increase download counter except for confirmed restart (PID_DOWNLOAD_COUNTER)
             println("ResetIA requested. Not implemented yet.");
             return successCode;
         }
-        case EraseCode::ResetLinks:
-        {
+        case EraseCode::ResetLinks: {
             // TODO: increase download counter except for confirmed restart (PID_DOWNLOAD_COUNTER)
             println("ResetLinks requested. Not implemented yet.");
             return successCode;
         }
-        case EraseCode::ResetParam:
-        {
+        case EraseCode::ResetParam: {
             // TODO: increase download counter except for confirmed restart (PID_DOWNLOAD_COUNTER)
             println("ResetParam requested. Not implemented yet.");
             return successCode;
         }
-        case EraseCode::FactoryReset:
-        {
+        case EraseCode::FactoryReset: {
             // TODO: increase download counter except for confirmed restart (PID_DOWNLOAD_COUNTER)
             println("Factory reset requested. type: with IA");
             return successCode;
         }
-        case EraseCode::FactoryResetWithoutIA:
-        {
+        case EraseCode::FactoryResetWithoutIA: {
             // TODO: increase download counter except for confirmed restart (PID_DOWNLOAD_COUNTER)
             println("Factory reset requested. type: without IA");
             return successCode;
         }
-        default:
-        {
+        default: {
             print("Unhandled erase code: ");
             println(eraseCode, HEX);
             return invalidEraseCode;
@@ -105,9 +137,21 @@ uint8_t BauSystemB::checkmasterResetValidity(EraseCode eraseCode, uint8_t channe
 
 void BauSystemB::deviceDescriptorReadIndication(Priority priority, HopCountType hopType, uint16_t asap, const SecurityControl &secCtrl, uint8_t descriptorType)
 {
+    // Access Policy for A_DeviceDescriptor_Read is 3FF/0CC (AN193 2.2.4.5). Without permission
+    // the device does not answer with an error, but tells the tool that it has to use security:
+    // - descriptor type 0: respond with type 0 and value FFFFh
+    // - other descriptor types: respond with type 3Fh (error) without data
+    if (!isPermitted(Policy::Default, securityModeEnabled(), secCtrl, AccessType::Read))
+    {
+        println("DeviceDescriptorRead denied by access policy");
+        uint8_t data[2] = {0xFF, 0xFF};
+        applicationLayer().deviceDescriptorReadResponse(AckRequested, priority, hopType, asap, secCtrl, descriptorType == 0 ? 0 : 0x3f, data);
+        return;
+    }
+
     if (descriptorType != 0)
         descriptorType = 0x3f;
-    
+
     uint8_t data[2];
     pushWord(_deviceObj.maskVersion(), data);
     applicationLayer().deviceDescriptorReadResponse(AckRequested, priority, hopType, asap, secCtrl, descriptorType, data);
@@ -158,28 +202,36 @@ void BauSystemB::memoryRoutingTableWriteIndication(Priority priority, HopCountTy
 }
 
 void BauSystemB::memoryWriteIndication(Priority priority, HopCountType hopType, uint16_t asap, const SecurityControl &secCtrl, uint8_t number,
-    uint16_t memoryAddress, uint8_t * data)
+                                       uint16_t memoryAddress, uint8_t *data)
 {
-    _memory.writeMemory(memoryAddress, number, data);
+    if (memoryAccessPermitted(secCtrl, AccessType::Write))
+        _memory.writeMemory(memoryAddress, number, data);
     if (_deviceObj.verifyMode())
         memoryReadIndication(priority, hopType, asap, secCtrl, number, memoryAddress, data);
 }
 
 void BauSystemB::memoryReadIndication(Priority priority, HopCountType hopType, uint16_t asap, const SecurityControl &secCtrl, uint8_t number,
-    uint16_t memoryAddress, uint8_t * data)
+                                      uint16_t memoryAddress, uint8_t *data)
 {
+    if (!memoryAccessPermitted(secCtrl, AccessType::Read))
+        number = 0; // standard error handling: response without data
     applicationLayer().memoryReadResponse(AckRequested, priority, hopType, asap, secCtrl, number, memoryAddress, data);
 }
 
 void BauSystemB::memoryReadIndication(Priority priority, HopCountType hopType, uint16_t asap, const SecurityControl &secCtrl, uint8_t number,
-    uint16_t memoryAddress)
+                                      uint16_t memoryAddress)
 {
-    applicationLayer().memoryReadResponse(AckRequested, priority, hopType, asap, secCtrl, number, memoryAddress,
-        _memory.toAbsolute(memoryAddress));
+    memoryReadIndication(priority, hopType, asap, secCtrl, number, memoryAddress, _memory.toAbsolute(memoryAddress));
 }
 
-void BauSystemB::memoryExtWriteIndication(Priority priority, HopCountType hopType, uint16_t asap, const SecurityControl &secCtrl, uint8_t number, uint32_t memoryAddress, uint8_t * data)
+void BauSystemB::memoryExtWriteIndication(Priority priority, HopCountType hopType, uint16_t asap, const SecurityControl &secCtrl, uint8_t number, uint32_t memoryAddress, uint8_t *data)
 {
+    if (!memoryAccessPermitted(secCtrl, AccessType::Write))
+    {
+        applicationLayer().memoryExtWriteResponse(AckRequested, priority, hopType, asap, secCtrl, ReturnCodes::AccessDenied, number, memoryAddress, _memory.toAbsolute(memoryAddress));
+        return;
+    }
+
     _memory.writeMemory(memoryAddress, number, data);
 
     applicationLayer().memoryExtWriteResponse(AckRequested, priority, hopType, asap, secCtrl, ReturnCodes::Success, number, memoryAddress, _memory.toAbsolute(memoryAddress));
@@ -187,6 +239,12 @@ void BauSystemB::memoryExtWriteIndication(Priority priority, HopCountType hopTyp
 
 void BauSystemB::memoryExtReadIndication(Priority priority, HopCountType hopType, uint16_t asap, const SecurityControl &secCtrl, uint8_t number, uint32_t memoryAddress)
 {
+    if (!memoryAccessPermitted(secCtrl, AccessType::Read))
+    {
+        applicationLayer().memoryExtReadResponse(AckRequested, priority, hopType, asap, secCtrl, ReturnCodes::AccessDenied, 0, memoryAddress, _memory.toAbsolute(memoryAddress));
+        return;
+    }
+
     applicationLayer().memoryExtReadResponse(AckRequested, priority, hopType, asap, secCtrl, ReturnCodes::Success, number, memoryAddress, _memory.toAbsolute(memoryAddress));
 }
 
@@ -198,6 +256,16 @@ void BauSystemB::doMasterReset(EraseCode eraseCode, uint8_t channel)
 
 void BauSystemB::restartRequestIndication(Priority priority, HopCountType hopType, uint16_t asap, const SecurityControl &secCtrl, RestartType restartType, EraseCode eraseCode, uint8_t channel)
 {
+    // Access Policy for A_Restart is defined per restart type and erase code (AN193 2.2.4.3)
+    if (!isPermitted(restartPolicy(restartType, eraseCode), securityModeEnabled(), secCtrl, AccessType::Write))
+    {
+        println("Restart denied by access policy");
+        // A basic restart has no response; a master reset is answered with "access denied"
+        if (restartType == RestartType::MasterReset)
+            applicationLayer().restartResponse(AckRequested, priority, hopType, secCtrl, kRestartErrorAccessDenied, 0);
+        return;
+    }
+
     if (restartType == RestartType::BasicRestart)
     {
         println("Basic restart requested");
@@ -209,6 +277,8 @@ void BauSystemB::restartRequestIndication(Priority priority, HopCountType hopTyp
         uint8_t errorCode = checkmasterResetValidity(eraseCode, channel);
         // We send the restart response now before actually applying the reset values
         // Processing time is kRestartProcessTime (example 3 seconds) that we require for the applying the master reset with restart
+        if (_beforeRestart != 0)
+            _beforeRestart();
         applicationLayer().restartResponse(AckRequested, priority, hopType, secCtrl, errorCode, (errorCode == 0) ? kRestartProcessTime : 0);
         doMasterReset(eraseCode, channel);
     }
@@ -218,6 +288,23 @@ void BauSystemB::restartRequestIndication(Priority priority, HopCountType hopTyp
         println("Unhandled restart type.");
         _platform.fatalError();
     }
+
+    // Do not restart here: the TL ack and the A_Restart_Response were only queued so far. Restarting
+    // immediately (e.g. ESP.restart() on ESP32) drops them and the tool never gets a response.
+    // The restart is done in processPendingRestart() once the frames had time to be sent.
+    _restartPending = true;
+    _restartPendingSince = millis();
+}
+
+void BauSystemB::processPendingRestart()
+{
+    if (!_restartPending)
+        return;
+
+    if (millis() - _restartPendingSince < kRestartDeferTime)
+        return;
+
+    _restartPending = false;
 
     // Flush the EEPROM before resetting
     _memory.writeMemory();
@@ -231,32 +318,35 @@ void BauSystemB::authorizeIndication(Priority priority, HopCountType hopType, ui
 
 void BauSystemB::userMemoryReadIndication(Priority priority, HopCountType hopType, uint16_t asap, const SecurityControl &secCtrl, uint8_t number, uint32_t memoryAddress)
 {
+    if (!memoryAccessPermitted(secCtrl, AccessType::Read))
+        number = 0; // standard error handling: response without data
     applicationLayer().userMemoryReadResponse(AckRequested, priority, hopType, asap, secCtrl, number, memoryAddress,
-        _memory.toAbsolute(memoryAddress));
+                                              _memory.toAbsolute(memoryAddress));
 }
 
-void BauSystemB::userMemoryWriteIndication(Priority priority, HopCountType hopType, uint16_t asap, const SecurityControl &secCtrl, uint8_t number, uint32_t memoryAddress, uint8_t* data)
+void BauSystemB::userMemoryWriteIndication(Priority priority, HopCountType hopType, uint16_t asap, const SecurityControl &secCtrl, uint8_t number, uint32_t memoryAddress, uint8_t *data)
 {
-    _memory.writeMemory(memoryAddress, number, data);
+    if (memoryAccessPermitted(secCtrl, AccessType::Write))
+        _memory.writeMemory(memoryAddress, number, data);
 
     if (_deviceObj.verifyMode())
         userMemoryReadIndication(priority, hopType, asap, secCtrl, number, memoryAddress);
 }
 
 void BauSystemB::propertyDescriptionReadIndication(Priority priority, HopCountType hopType, uint16_t asap, const SecurityControl &secCtrl, uint8_t objectIndex,
-    uint8_t propertyId, uint8_t propertyIndex)
+                                                   uint8_t propertyId, uint8_t propertyIndex)
 {
     uint8_t pid = propertyId;
     bool writeEnable = false;
     uint8_t type = 0;
     uint16_t numberOfElements = 0;
     uint8_t access = 0;
-    InterfaceObject* obj = getInterfaceObject(objectIndex);
+    InterfaceObject *obj = getInterfaceObject(objectIndex);
     if (obj)
         obj->readPropertyDescription(pid, propertyIndex, writeEnable, type, numberOfElements, access);
 
     applicationLayer().propertyDescriptionReadResponse(AckRequested, priority, hopType, asap, secCtrl, objectIndex, pid, propertyIndex,
-        writeEnable, type, numberOfElements, access);
+                                                       writeEnable, type, numberOfElements, access);
 }
 
 void BauSystemB::propertyExtDescriptionReadIndication(Priority priority, HopCountType hopType, uint16_t asap, const SecurityControl &secCtrl,
@@ -287,24 +377,27 @@ void BauSystemB::propertyExtDescriptionReadIndication(Priority priority, HopCoun
 }
 
 void BauSystemB::propertyValueWriteIndication(Priority priority, HopCountType hopType, uint16_t asap, const SecurityControl &secCtrl, uint8_t objectIndex,
-    uint8_t propertyId, uint8_t numberOfElements, uint16_t startIndex, uint8_t* data, uint8_t length)
+                                              uint8_t propertyId, uint8_t numberOfElements, uint16_t startIndex, uint8_t *data, uint8_t length)
 {
-    InterfaceObject* obj = getInterfaceObject(objectIndex);
-    if(obj)
+    InterfaceObject *obj = getInterfaceObject(objectIndex);
+    if (obj && propertyAccessPermitted(obj, propertyId, secCtrl, AccessType::Write))
         obj->writeProperty((PropertyID)propertyId, startIndex, data, numberOfElements);
+    // Read back. If reading is not permitted (e.g. PID_TOOL_KEY, 008/008), the response contains no data (AN193 2.2.2).
     propertyValueReadIndication(priority, hopType, asap, secCtrl, objectIndex, propertyId, numberOfElements, startIndex);
 }
 
 void BauSystemB::propertyValueExtWriteIndication(Priority priority, HopCountType hopType, uint16_t asap, const SecurityControl &secCtrl, ObjectType objectType, uint8_t objectInstance,
-    uint8_t propertyId, uint8_t numberOfElements, uint16_t startIndex, uint8_t* data, uint8_t length, bool confirmed)
+                                                 uint8_t propertyId, uint8_t numberOfElements, uint16_t startIndex, uint8_t *data, uint8_t length, bool confirmed)
 {
     uint8_t returnCode = ReturnCodes::Success;
 
-    InterfaceObject* obj = getInterfaceObject(objectType, objectInstance);
-    if(obj)
-        obj->writeProperty((PropertyID)propertyId, startIndex, data, numberOfElements);
-    else
+    InterfaceObject *obj = getInterfaceObject(objectType, objectInstance);
+    if (!obj)
         returnCode = ReturnCodes::AddressVoid;
+    else if (!propertyAccessPermitted(obj, propertyId, secCtrl, AccessType::Write))
+        returnCode = ReturnCodes::AccessDenied;
+    else
+        obj->writeProperty((PropertyID)propertyId, startIndex, data, numberOfElements);
 
     if (confirmed)
     {
@@ -313,7 +406,7 @@ void BauSystemB::propertyValueExtWriteIndication(Priority priority, HopCountType
 }
 
 void BauSystemB::propertyValueReadIndication(Priority priority, HopCountType hopType, uint16_t asap, const SecurityControl &secCtrl, uint8_t objectIndex,
-    uint8_t propertyId, uint8_t numberOfElements, uint16_t startIndex)
+                                             uint8_t propertyId, uint8_t numberOfElements, uint16_t startIndex)
 {
     uint8_t size = 0;
     uint8_t elementCount = numberOfElements;
@@ -329,6 +422,8 @@ void BauSystemB::propertyValueReadIndication(Priority priority, HopCountType hop
 #endif
 
     InterfaceObject* obj = getInterfaceObject(objectIndex);
+    if (obj && !propertyAccessPermitted(obj, propertyId, secCtrl, AccessType::Read))
+        obj = nullptr; // standard error handling: response with nr_of_elem = 0
     if (obj)
     {
         uint8_t elementSize = obj->propertySize((PropertyID)propertyId);
@@ -341,22 +436,24 @@ void BauSystemB::propertyValueReadIndication(Priority priority, HopCountType hop
         elementCount = 0;
 
     uint8_t data[size];
-    if(obj)
+    if (obj)
         obj->readProperty((PropertyID)propertyId, startIndex, elementCount, data);
-    
+
     if (elementCount == 0)
         size = 0;
-    
+
     applicationLayer().propertyValueReadResponse(AckRequested, priority, hopType, asap, secCtrl, objectIndex, propertyId, elementCount,
-                                        startIndex, data, size);
+                                                 startIndex, data, size);
 }
 
 void BauSystemB::propertyValueExtReadIndication(Priority priority, HopCountType hopType, uint16_t asap, const SecurityControl &secCtrl, ObjectType objectType, uint8_t objectInstance,
-    uint8_t propertyId, uint8_t numberOfElements, uint16_t startIndex)
+                                                uint8_t propertyId, uint8_t numberOfElements, uint16_t startIndex)
 {
     uint8_t size = 0;
     uint8_t elementCount = numberOfElements;
-    InterfaceObject* obj = getInterfaceObject(objectType, objectInstance);
+    InterfaceObject *obj = getInterfaceObject(objectType, objectInstance);
+    if (obj && !propertyAccessPermitted(obj, propertyId, secCtrl, AccessType::Read))
+        obj = nullptr; // standard error handling: response with nr_of_elem = 0
     if (obj)
     {
         uint8_t elementSize = obj->propertySize((PropertyID)propertyId);
@@ -369,94 +466,115 @@ void BauSystemB::propertyValueExtReadIndication(Priority priority, HopCountType 
         elementCount = 0;
 
     uint8_t data[size];
-    if(obj)
+    if (obj)
         obj->readProperty((PropertyID)propertyId, startIndex, elementCount, data);
 
     if (elementCount == 0)
         size = 0;
 
     applicationLayer().propertyValueExtReadResponse(AckRequested, priority, hopType, asap, secCtrl, objectType, objectInstance, propertyId, elementCount,
-                                           startIndex, data, size);
+                                                    startIndex, data, size);
 }
 
 void BauSystemB::functionPropertyCommandIndication(Priority priority, HopCountType hopType, uint16_t asap, const SecurityControl &secCtrl, uint8_t objectIndex,
-                                                   uint8_t propertyId, uint8_t* data, uint8_t length)
+                                                   uint8_t propertyId, uint8_t *data, uint8_t length)
 {
     uint8_t resultData[kFunctionPropertyResultBufferMaxSize];
     uint8_t resultLength = sizeof(resultData); // tell the callee the maximum size of the buffer
 
     bool handled = false;
 
-    InterfaceObject* obj = getInterfaceObject(objectIndex);
-    if(obj)
+    InterfaceObject *obj = getInterfaceObject(objectIndex);
+    if (obj)
     {
         if (obj->property((PropertyID)propertyId)->Type() == PDT_FUNCTION)
         {
-            obj->command((PropertyID)propertyId, data, length, resultData, resultLength);
+            if (propertyAccessPermitted(obj, propertyId, secCtrl, AccessType::Write))
+                obj->command((PropertyID)propertyId, data, length, resultData, resultLength);
+            else
+            {
+                resultData[0] = ReturnCodes::AccessDenied;
+                resultLength = 1;
+            }
             handled = true;
         }
         else
         {
-            if(_functionProperty != 0)
-                if(_functionProperty(objectIndex, propertyId, length, data, resultData, resultLength))
+            if (_functionProperty != 0)
+                if (_functionProperty(objectIndex, propertyId, length, data, resultData, resultLength))
                     handled = true;
         }
-    } else {
-        if(_functionProperty != 0)
-            if(_functionProperty(objectIndex, propertyId, length, data, resultData, resultLength))
+    }
+    else
+    {
+        if (_functionProperty != 0)
+            if (_functionProperty(objectIndex, propertyId, length, data, resultData, resultLength))
                 handled = true;
     }
 
-    //only return a value it was handled by a property or function
-    if(handled)
+    // only return a value it was handled by a property or function
+    if (handled)
         applicationLayer().functionPropertyStateResponse(AckRequested, priority, hopType, asap, secCtrl, objectIndex, propertyId, resultData, resultLength);
 }
 
 void BauSystemB::functionPropertyStateIndication(Priority priority, HopCountType hopType, uint16_t asap, const SecurityControl &secCtrl, uint8_t objectIndex,
-                                                 uint8_t propertyId, uint8_t* data, uint8_t length)
+                                                 uint8_t propertyId, uint8_t *data, uint8_t length)
 {
     uint8_t resultData[kFunctionPropertyResultBufferMaxSize];
     uint8_t resultLength = sizeof(resultData); // tell the callee the maximum size of the buffer
 
     bool handled = true;
 
-    InterfaceObject* obj = getInterfaceObject(objectIndex);
-    if(obj)
+    InterfaceObject *obj = getInterfaceObject(objectIndex);
+    if (obj)
     {
         if (obj->property((PropertyID)propertyId)->Type() == PDT_FUNCTION)
         {
-            obj->state((PropertyID)propertyId, data, length, resultData, resultLength);
+            if (propertyAccessPermitted(obj, propertyId, secCtrl, AccessType::Read))
+                obj->state((PropertyID)propertyId, data, length, resultData, resultLength);
+            else
+            {
+                resultData[0] = ReturnCodes::AccessDenied;
+                resultLength = 1;
+            }
             handled = true;
         }
         else
         {
-            if(_functionPropertyState != 0)
-                if(_functionPropertyState(objectIndex, propertyId, length, data, resultData, resultLength))
+            if (_functionPropertyState != 0)
+                if (_functionPropertyState(objectIndex, propertyId, length, data, resultData, resultLength))
                     handled = true;
         }
-    } else {
-        if(_functionPropertyState != 0)
-            if(_functionPropertyState(objectIndex, propertyId, length, data, resultData, resultLength))
+    }
+    else
+    {
+        if (_functionPropertyState != 0)
+            if (_functionPropertyState(objectIndex, propertyId, length, data, resultData, resultLength))
                 handled = true;
     }
 
-    //only return a value it was handled by a property or function
-    if(handled)
+    // only return a value it was handled by a property or function
+    if (handled)
         applicationLayer().functionPropertyStateResponse(AckRequested, priority, hopType, asap, secCtrl, objectIndex, propertyId, resultData, resultLength);
 }
 
 void BauSystemB::functionPropertyExtCommandIndication(Priority priority, HopCountType hopType, uint16_t asap, const SecurityControl &secCtrl, ObjectType objectType, uint8_t objectInstance,
-                                                      uint8_t propertyId, uint8_t* data, uint8_t length)
+                                                      uint8_t propertyId, uint8_t *data, uint8_t length)
 {
     uint8_t resultData[kFunctionPropertyResultBufferMaxSize];
     uint8_t resultLength = 1; // we always have to include the return code at least
 
-    InterfaceObject* obj = getInterfaceObject(objectType, objectInstance);
-    if(obj)
+    InterfaceObject *obj = getInterfaceObject(objectType, objectInstance);
+    if (obj)
     {
         PropertyDataType propType = obj->property((PropertyID)propertyId)->Type();
 
-        if (propType == PDT_FUNCTION)
+        if (!propertyAccessPermitted(obj, propertyId, secCtrl, AccessType::Write))
+        {
+            resultData[0] = ReturnCodes::AccessDenied;
+            resultLength = 1;
+        }
+        else if (propType == PDT_FUNCTION)
         {
             // The first byte is reserved and 0 for PDT_FUNCTION
             uint8_t reservedByte = data[0];
@@ -502,17 +620,22 @@ void BauSystemB::functionPropertyExtCommandIndication(Priority priority, HopCoun
 }
 
 void BauSystemB::functionPropertyExtStateIndication(Priority priority, HopCountType hopType, uint16_t asap, const SecurityControl &secCtrl, ObjectType objectType, uint8_t objectInstance,
-                                                    uint8_t propertyId, uint8_t* data, uint8_t length)
+                                                    uint8_t propertyId, uint8_t *data, uint8_t length)
 {
     uint8_t resultData[kFunctionPropertyResultBufferMaxSize];
     uint8_t resultLength = sizeof(resultData); // tell the callee the maximum size of the buffer
 
-    InterfaceObject* obj = getInterfaceObject(objectType, objectInstance);
-    if(obj)
+    InterfaceObject *obj = getInterfaceObject(objectType, objectInstance);
+    if (obj)
     {
         PropertyDataType propType = obj->property((PropertyID)propertyId)->Type();
 
-        if (propType == PDT_FUNCTION)
+        if (!propertyAccessPermitted(obj, propertyId, secCtrl, AccessType::Read))
+        {
+            resultData[0] = ReturnCodes::AccessDenied;
+            resultLength = 1;
+        }
+        else if (propType == PDT_FUNCTION)
         {
             // The first byte is reserved and 0 for PDT_FUNCTION
             uint8_t reservedByte = data[0];
@@ -556,20 +679,36 @@ void BauSystemB::individualAddressReadIndication(HopCountType hopType, const Sec
 
 void BauSystemB::individualAddressWriteIndication(HopCountType hopType, const SecurityControl &secCtrl, uint16_t newaddress)
 {
+    // Access Policy for A_IndividualAddress_Write is 3FF/00C (AN193 2.2.3), checked at service level:
+    // without permission the telegram is silently discarded.
+    if (!isPermitted(Policy::ToolOnSec, securityModeEnabled(), secCtrl, AccessType::Write))
+    {
+        println("IndividualAddressWrite denied by access policy");
+        return;
+    }
+
     if (_deviceObj.progMode())
         _deviceObj.individualAddress(newaddress);
 }
 
 void BauSystemB::individualAddressSerialNumberWriteIndication(Priority priority, HopCountType hopType, const SecurityControl &secCtrl, uint16_t newIndividualAddress,
-                                                          uint8_t* knxSerialNumber)
+                                                              uint8_t *knxSerialNumber)
 {
+    // Access Policy for A_IndividualAddress_SerialNumber_Write is 3FF/00C (AN193 2.2.3), checked at service level:
+    // without permission the telegram is silently discarded.
+    if (!isPermitted(Policy::ToolOnSec, securityModeEnabled(), secCtrl, AccessType::Write))
+    {
+        println("IndividualAddressSerialNumberWrite denied by access policy");
+        return;
+    }
+
     // If the received serial number matches our serial number
     // then store the received new individual address in the device object
     if (!memcmp(knxSerialNumber, _deviceObj.propertyData(PID_SERIAL_NUMBER), 6))
         _deviceObj.individualAddress(newIndividualAddress);
 }
 
-void BauSystemB::individualAddressSerialNumberReadIndication(Priority priority, HopCountType hopType, const SecurityControl &secCtrl, uint8_t* knxSerialNumber)
+void BauSystemB::individualAddressSerialNumberReadIndication(Priority priority, HopCountType hopType, const SecurityControl &secCtrl, uint8_t *knxSerialNumber)
 {
     // If the received serial number matches our serial number
     // then send a response with the serial number. The domain address is set to 0 for closed media.
@@ -581,7 +720,7 @@ void BauSystemB::individualAddressSerialNumberReadIndication(Priority priority, 
     }
 }
 
-void BauSystemB::addSaveRestore(SaveRestore* obj)
+void BauSystemB::addSaveRestore(SaveRestore *obj)
 {
     _memory.addSaveRestore(obj);
 }
@@ -613,6 +752,8 @@ void BauSystemB::connectConfirm(uint16_t tsap)
 
 void BauSystemB::nextRestartState()
 {
+    processPendingRestart();
+
     switch (_restartState)
     {
         case Idle:
@@ -643,14 +784,14 @@ void BauSystemB::nextRestartState()
 }
 
 void BauSystemB::systemNetworkParameterReadIndication(Priority priority, HopCountType hopType, const SecurityControl &secCtrl, uint16_t objectType,
-                                                      uint16_t propertyId, uint8_t* testInfo, uint16_t testInfoLength)
+                                                      uint16_t propertyId, uint8_t *testInfo, uint16_t testInfoLength)
 {
     uint8_t operand;
 
     popByte(operand, testInfo + 1); // First byte (+ 0) contains only 4 reserved bits (0)
 
     // See KNX spec. 3.5.2 p.33 (Management Procedures: Procedures with A_SystemNetworkParameter_Read)
-    switch((NmReadSerialNumberType)operand)
+    switch ((NmReadSerialNumberType)operand)
     {
         case NM_Read_SerialNumber_By_ProgrammingMode: // NM_Read_SerialNumber_By_ProgrammingMode
             // Only send a reply if programming mode is on
@@ -658,23 +799,23 @@ void BauSystemB::systemNetworkParameterReadIndication(Priority priority, HopCoun
             {
                 // Send reply. testResult data is KNX serial number
                 applicationLayer().systemNetworkParameterReadResponse(priority, hopType, secCtrl, objectType, propertyId,
-                                                             testInfo, testInfoLength, (uint8_t*)_deviceObj.propertyData(PID_SERIAL_NUMBER), 6);
+                                                                      testInfo, testInfoLength, (uint8_t *)_deviceObj.propertyData(PID_SERIAL_NUMBER), 6);
             }
-        break;
+            break;
 
         case NM_Read_SerialNumber_By_ExFactoryState: // NM_Read_SerialNumber_By_ExFactoryState
-        break;
+            break;
 
         case NM_Read_SerialNumber_By_PowerReset: // NM_Read_SerialNumber_By_PowerReset
-        break;
+            break;
 
         case NM_Read_SerialNumber_By_ManufacturerSpecific: // Manufacturer specific use of A_SystemNetworkParameter_Read
-        break;
+            break;
     }
 }
 
 void BauSystemB::systemNetworkParameterReadLocalConfirm(Priority priority, HopCountType hopType, const SecurityControl &secCtrl, uint16_t objectType,
-                                                         uint16_t propertyId, uint8_t* testInfo, uint16_t testInfoLength, bool status)
+                                                        uint16_t propertyId, uint8_t *testInfo, uint16_t testInfoLength, bool status)
 {
 }
 
@@ -685,7 +826,7 @@ void BauSystemB::propertyValueRead(ObjectType objectType, uint8_t objectInstance
     uint32_t size = 0;
     uint8_t elementCount = numberOfElements;
 
-    InterfaceObject* obj = getInterfaceObject(objectType, objectInstance);
+    InterfaceObject *obj = getInterfaceObject(objectType, objectInstance);
 
     if (obj)
     {
@@ -694,7 +835,7 @@ void BauSystemB::propertyValueRead(ObjectType objectType, uint8_t objectInstance
             size = elementSize * numberOfElements;
         else
             size = sizeof(uint16_t); // size of property array entry 0 which contains the current number of elements
-        *data = new uint8_t [size];
+        *data = new uint8_t[size];
         obj->readProperty((PropertyID)propertyId, startIndex, elementCount, *data);
     }
     else
@@ -709,16 +850,16 @@ void BauSystemB::propertyValueRead(ObjectType objectType, uint8_t objectInstance
 
 void BauSystemB::propertyValueWrite(ObjectType objectType, uint8_t objectInstance, uint8_t propertyId,
                                     uint8_t &numberOfElements, uint16_t startIndex,
-                                    uint8_t* data, uint32_t length)
+                                    uint8_t *data, uint32_t length)
 {
-    InterfaceObject* obj =  getInterfaceObject(objectType, objectInstance);
-    if(obj)
+    InterfaceObject *obj = getInterfaceObject(objectType, objectInstance);
+    if (obj)
         obj->writeProperty((PropertyID)propertyId, startIndex, data, numberOfElements);
-    else 
+    else
         numberOfElements = 0;
 }
 
-Memory& BauSystemB::memory()
+Memory &BauSystemB::memory()
 {
     return _memory;
 }
