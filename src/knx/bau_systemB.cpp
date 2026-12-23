@@ -318,7 +318,7 @@ void BauSystemB::propertyValueWriteIndication(Priority priority, HopCountType ho
     if(obj)
     {
         Property* prop = obj->property((PropertyID)propertyId);
-        if (!loadControlTooShort(propertyId, data, length) && (prop == nullptr || propertyPayloadFits(prop, startIndex, numberOfElements, length)))
+        if (propertyWriteFits(prop, propertyId, startIndex, numberOfElements, data, length))
             obj->writeProperty((PropertyID)propertyId, startIndex, data, numberOfElements);
     }
     propertyValueReadIndication(priority, hopType, asap, secCtrl, objectIndex, propertyId, numberOfElements, startIndex);
@@ -333,7 +333,7 @@ void BauSystemB::propertyValueExtWriteIndication(Priority priority, HopCountType
     if(obj)
     {
         Property* prop = obj->property((PropertyID)propertyId);
-        if (loadControlTooShort(propertyId, data, length) || (prop != nullptr && !propertyPayloadFits(prop, startIndex, numberOfElements, length)))
+        if (!propertyWriteFits(prop, propertyId, startIndex, numberOfElements, data, length))
             returnCode = ReturnCodes::DataOverflow;
         else
             obj->writeProperty((PropertyID)propertyId, startIndex, data, numberOfElements);
@@ -770,15 +770,15 @@ void BauSystemB::propertyValueWrite(ObjectType objectType, uint8_t objectInstanc
 {
     InterfaceObject* obj =  getInterfaceObject(objectType, objectInstance);
     if(obj)
-    {
-        Property* prop = obj->property((PropertyID)propertyId);
-        if (loadControlTooShort(propertyId, data, length) || (prop != nullptr && !propertyPayloadFits(prop, startIndex, numberOfElements, length)))
-            numberOfElements = 0;
-        else
-            obj->writeProperty((PropertyID)propertyId, startIndex, data, numberOfElements);
-    }
-    else
+        obj->writeProperty((PropertyID)propertyId, startIndex, data, numberOfElements);
+    else 
         numberOfElements = 0;
+}
+
+bool BauSystemB::propertyWriteFits(const Property* prop, uint8_t propertyId, uint16_t startIndex, uint8_t numberOfElements,
+                                   const uint8_t* data, uint32_t length)
+{
+    return !loadControlTooShort(propertyId, data, length) && (prop == nullptr || propertyPayloadFits(prop, startIndex, numberOfElements, length));
 }
 
 Property* BauSystemB::property(ObjectType objectType, uint8_t objectInstance, uint8_t propertyId)

@@ -36,12 +36,16 @@ class BauSystemB : protected BusAccessUnit
     void propertyValueRead(ObjectType objectType, uint8_t objectInstance, uint8_t propertyId,
                            uint8_t& numberOfElements, uint16_t startIndex, 
                            uint8_t **data, uint32_t &length) override;
+    // Does not check length: local callers (e.g. OFM-Network) pass 0. Check received data with propertyWriteFits() first.
     void propertyValueWrite(ObjectType objectType, uint8_t objectInstance, uint8_t propertyId,
                             uint8_t& numberOfElements, uint16_t startIndex,
                             uint8_t* data, uint32_t length) override;
     // Read-only access to a property's metadata (used by the cEMI server to pick the correct
     // M_PropWrite error code, e.g. read-only detection). Returns nullptr if object/property is absent.
     Property* property(ObjectType objectType, uint8_t objectInstance, uint8_t propertyId);
+    // Whether a property write received from outside (bus, cEMI) carries as much data as it claims.
+    static bool propertyWriteFits(const Property* prop, uint8_t propertyId, uint16_t startIndex, uint8_t numberOfElements,
+                                  const uint8_t* data, uint32_t length);
     void versionCheckCallback(VersionCheckCallback func);
     VersionCheckCallback versionCheckCallback();
     void beforeRestartCallback(BeforeRestartCallback func);

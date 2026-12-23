@@ -395,9 +395,12 @@ void CemiServer::handleMPropWrite(CemiFrame& frame, uint8_t channelId)
     {
         // KNX 03_06_03 cEMI 4.1.7.3.7.3 p.109: report Void_DP for a property or object that does not exist
         // instead of the generic Illegal_Command. Index/count/type failures are signalled by the stack through
-        // numberOfElements=0 (caught below).
-        if (_bau.property((ObjectType)objectType, objectInstance, propertyId) == nullptr)
+        // numberOfElements=0 (caught below), and so is a request that carries less data than it claims.
+        Property* prop = _bau.property((ObjectType)objectType, objectInstance, propertyId);
+        if (prop == nullptr)
             errorCode = Void_DP;
+        else if (!BauSystemB::propertyWriteFits(prop, propertyId, startIndex, numberOfElements, requestData, requestDataSize))
+            numberOfElements = 0;
         else
             _bau.propertyValueWrite((ObjectType)objectType, objectInstance, propertyId, numberOfElements, startIndex, requestData, requestDataSize);
     }
