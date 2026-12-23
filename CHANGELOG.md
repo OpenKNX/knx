@@ -4,6 +4,11 @@
 
 - Fix: the ESP8266 platform builds again. `EspPlatform` takes a `TPUart::Interface::Abstract*` instead of a `HardwareSerial*` like `Esp32Platform`, the default constructor no longer sets `KNX_SERIAL` (broken since the new TPUart implementation)
 - Fix: no false "endPacket fail" message from `sendBytesUniCast` on ESP8266
+- Fix: malformed property requests could crash or hang the device, on the bus and over IP (device management). Requests that are too short are now ignored
+- Fix: property reads that do not fit into one telegram are answered with 0 elements, writes with too little data no longer change the property
+- Fix: writing to element 0 of a property could reset the individual address to 0.0.0
+- Fix: a routing count (hop count) written by ETS now takes effect
+- Fix: smaller property fixes: extended property description, programming mode, order number, default values
 
 ## v2.5.0 - 2026-12-22
 
