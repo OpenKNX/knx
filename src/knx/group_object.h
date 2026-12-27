@@ -314,9 +314,13 @@ class GroupObject
 
     size_t asapValueSize(uint8_t code) const;
     size_t goSize();
+    void freeData();
+    // There may be thousands of group objects: mind the padding when changing the order.
+    // _data points into the common block of the table (see GroupObjectTableObject), or to an own block if the
+    // value got larger than configured (see recalculateDataLength).
+    uint8_t* _data = 0;
     uint16_t _asap = 0;
     ComFlagEx _commFlagEx;
-    uint8_t* _data = 0;
     uint8_t _dataLength = 0;
 #ifndef SMALL_GROUPOBJECT
     GroupObjectUpdatedHandler _updateHandler;

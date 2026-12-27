@@ -23,7 +23,12 @@ class GroupObjectTableObject : public TableObject
   private:
     void freeGroupObjects();
     bool initGroupObjects();
+    bool isCommonValue(const uint8_t* data) const;
     uint16_t* _tableData = 0;
     GroupObject* _groupObjects = 0;
     uint16_t _groupObjectCount = 0;
+    // The values of all group objects in one block. A separate block of heap for each value needs at least 16 bytes
+    // on ESP32, even for a single bit.
+    uint8_t* _values = 0;
+    size_t _valuesSize = 0;
 };
