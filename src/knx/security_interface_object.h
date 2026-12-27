@@ -22,6 +22,13 @@ static_assert(KNX_SECURITY_MAX_GROUP_OBJECTS >= 1 && KNX_SECURITY_MAX_GROUP_OBJE
 #endif
 static_assert(KNX_SECURITY_MAX_GROUP_KEYS >= 1 && KNX_SECURITY_MAX_GROUP_KEYS <= 2047, "the save size of the security object has to fit into 16 bits");
 
+// The sequence numbers for sending must never be reused, also not after a reset or a power failure. To not write to the
+// flash with every telegram, the saved value is ahead by this number of telegrams. After a restart it continues there.
+#ifndef KNX_SECURITY_SEQUENCE_NUMBER_STEP
+#define KNX_SECURITY_SEQUENCE_NUMBER_STEP 1000
+#endif
+static_assert(KNX_SECURITY_SEQUENCE_NUMBER_STEP >= 200, "too many flash writes");
+
 class SecurityInterfaceObject: public InterfaceObject
 {
 public:
@@ -40,7 +47,9 @@ public:
 
   uint16_t indAddressIndex(uint16_t indAddr);         // returns 1-based index of address in security IA table
 
+  uint64_t sequenceNumber(bool toolAccess);           // returns the next sequence number for sending
   void setSequenceNumber(bool toolAccess, uint64_t seqNum);
+  bool saveRequired();                                // true if the saved sequence numbers are nearly used up
   uint64_t getLastValidSequenceNumber(uint16_t deviceAddr);
   void setLastValidSequenceNumber(uint16_t deviceAddr, uint64_t seqNum);
 
@@ -53,6 +62,21 @@ public:
   void saveTo(SaveSink& sink) override;
 
 private:
+  // Next sequence number for sending and the value that is saved in the flash, up to which it may be used
+  struct SequenceNumber
+  {
+    uint64_t next = 1; // 0 is not valid
+    uint64_t saved = 0;
+  };
+  SequenceNumber _sequenceNumber;
+  SequenceNumber _sequenceNumberTool;
+  bool _saveRequired = false;
+
+  void writeSequenceNumber(PropertyID id, uint64_t seqNum);
+  void restoreSequenceNumber(PropertyID id, SequenceNumber& number);
+  void beginSave();
+  void endSave();
+
   void setSecurityMode(bool enabled);
 
   void clearFailureLog();

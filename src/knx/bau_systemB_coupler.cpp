@@ -33,6 +33,8 @@ void BauSystemBCoupler::loop()
     processPendingRestart();
 #ifdef USE_DATASECURE
     _appLayer.loop();
+    if (_secIfObj.saveRequired())
+        _memory.writeMemory();
 #endif
 }
 

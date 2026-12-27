@@ -200,17 +200,52 @@ SecurityInterfaceObject::SecurityInterfaceObject()
 
 uint8_t* SecurityInterfaceObject::save(uint8_t* buffer)
 {
+    beginSave();
     buffer = pushByte(_state, buffer);
     buffer = pushByte(_securityModeEnabled, buffer);
+    buffer = InterfaceObject::save(buffer);
+    endSave();
 
-    return InterfaceObject::save(buffer);
+    return buffer;
 }
 
 void SecurityInterfaceObject::saveTo(SaveSink& sink)
 {
+    beginSave();
     const uint8_t state[] = {(uint8_t)_state, (uint8_t)_securityModeEnabled};
     sink.write(state, sizeof(state));
     savePropertiesTo(sink);
+    endSave();
+}
+
+// The properties contain the next sequence numbers. Only for saving they are set ahead.
+void SecurityInterfaceObject::beginSave()
+{
+    _sequenceNumber.saved = _sequenceNumber.next + KNX_SECURITY_SEQUENCE_NUMBER_STEP;
+    _sequenceNumberTool.saved = _sequenceNumberTool.next + KNX_SECURITY_SEQUENCE_NUMBER_STEP;
+    writeSequenceNumber(PID_SEQUENCE_NUMBER_SENDING, _sequenceNumber.saved);
+    writeSequenceNumber(PID_TOOL_SEQUENCE_NUMBER_SENDING, _sequenceNumberTool.saved);
+}
+
+void SecurityInterfaceObject::endSave()
+{
+    writeSequenceNumber(PID_SEQUENCE_NUMBER_SENDING, _sequenceNumber.next);
+    writeSequenceNumber(PID_TOOL_SEQUENCE_NUMBER_SENDING, _sequenceNumberTool.next);
+    _saveRequired = false;
+}
+
+void SecurityInterfaceObject::restoreSequenceNumber(PropertyID id, SequenceNumber& number)
+{
+    uint8_t seqBytes[6] = {0x00};
+    if (property(id)->read(1, 1, seqBytes) == 0)
+        return;
+
+    const uint64_t seqNum = sixBytesToUInt64(seqBytes);
+    if (seqNum == 0)
+        return;
+
+    number.next = seqNum;
+    number.saved = seqNum; // nothing left: the first secure telegram requires a new save
 }
 
 const uint8_t* SecurityInterfaceObject::restore(const uint8_t* buffer)
@@ -223,7 +258,11 @@ const uint8_t* SecurityInterfaceObject::restore(const uint8_t* buffer)
     buffer = popByte(securityModeEnabled, buffer);
     _securityModeEnabled = securityModeEnabled;
 
-    return InterfaceObject::restore(buffer);
+    buffer = InterfaceObject::restore(buffer);
+    restoreSequenceNumber(PID_SEQUENCE_NUMBER_SENDING, _sequenceNumber);
+    restoreSequenceNumber(PID_TOOL_SEQUENCE_NUMBER_SENDING, _sequenceNumberTool);
+
+    return buffer;
 }
 
 uint16_t SecurityInterfaceObject::saveSize()
@@ -499,19 +538,34 @@ uint16_t SecurityInterfaceObject::indAddressIndex(uint16_t indAddr)
     return 0;
 }
 
+uint64_t SecurityInterfaceObject::sequenceNumber(bool toolAccess)
+{
+    return toolAccess ? _sequenceNumberTool.next : _sequenceNumber.next;
+}
+
 void SecurityInterfaceObject::setSequenceNumber(bool toolAccess, uint64_t seqNum)
+{
+    // Save early enough, so that the numbers do not run out until the save is done
+    static constexpr uint64_t kSaveMargin = 100;
+
+    SequenceNumber& number = toolAccess ? _sequenceNumberTool : _sequenceNumber;
+    number.next = seqNum;
+    if (seqNum + kSaveMargin >= number.saved)
+        _saveRequired = true;
+
+    writeSequenceNumber(toolAccess ? PID_TOOL_SEQUENCE_NUMBER_SENDING : PID_SEQUENCE_NUMBER_SENDING, seqNum);
+}
+
+bool SecurityInterfaceObject::saveRequired()
+{
+    return _saveRequired;
+}
+
+void SecurityInterfaceObject::writeSequenceNumber(PropertyID id, uint64_t seqNum)
 {
     uint8_t seqBytes[6] = {0x00};
     sixBytesFromUInt64(seqNum, seqBytes);
-
-    if (toolAccess)
-    {
-        property(PID_TOOL_SEQUENCE_NUMBER_SENDING)->write(1, 1, seqBytes);
-    }
-    else
-    {
-        property(PID_SEQUENCE_NUMBER_SENDING)->write(1, 1, seqBytes);
-    }
+    property(id)->write(1, 1, seqBytes);
 }
 
 uint16_t SecurityInterfaceObject::getNumberOfElements(PropertyID propId)

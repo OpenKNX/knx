@@ -137,9 +137,6 @@ class SecureApplicationLayer :  public ApplicationLayer
     Map<Addr, uint64_t, 1> _pendingOutgoingSyncRequests; // Store challenges for outgoing sync requests
     Map<Addr, uint64_t, 1> _pendingIncomingSyncRequests; // Store challenges for incoming sync requests
 
-    uint64_t _sequenceNumberToolAccess = 50;
-    uint64_t _sequenceNumber = 0;
-
     uint64_t _lastValidSequenceNumberTool = 0;
     uint64_t _lastValidSequenceNumber = 0;
 

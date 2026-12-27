@@ -544,22 +544,12 @@ const uint8_t* SecureApplicationLayer::securityKey(uint16_t addr, bool isGroupAd
 // returns next outgoing sequence number for secure communication
 uint64_t SecureApplicationLayer::nextSequenceNumber(bool toolAccess)
 {
-    return toolAccess ? _sequenceNumberToolAccess : _sequenceNumber;
+    return _secIfObj.sequenceNumber(toolAccess);
 }
 
 // stores next outgoing sequence number for secure communication
 void SecureApplicationLayer::updateSequenceNumber(bool toolAccess, uint64_t seqNum)
 {
-    if (toolAccess)
-    {
-        _sequenceNumberToolAccess = seqNum;
-    }
-    else
-    {
-        _sequenceNumber = seqNum;
-    }
-
-    // Also update the properties accordingly
     _secIfObj.setSequenceNumber(toolAccess, seqNum);
 }
 
@@ -569,7 +559,7 @@ uint64_t SecureApplicationLayer::lastValidSequenceNumber(bool toolAccess, uint16
     {
         // TODO: check if we really have to support multiple tools at the same time
         if (srcAddr == _deviceObj.individualAddress())
-            return _sequenceNumberToolAccess;
+            return nextSequenceNumber(true);
         return _lastValidSequenceNumberTool;
     }
     else
