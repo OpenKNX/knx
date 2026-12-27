@@ -443,25 +443,20 @@ void SecureApplicationLayer::xcryptAesCtr(uint8_t* buffer, uint16_t bufLen, cons
     AES_CTR_xcrypt_buffer(&ctx, buffer, bufLen);
 }
 
-uint32_t SecureApplicationLayer::calcAuthOnlyMac(uint8_t* apdu, uint8_t apduLength, const uint8_t* key, uint8_t* iv, uint8_t* ctr0)
+uint32_t SecureApplicationLayer::calcAuthOnlyMac(uint8_t scf, uint8_t* apdu, uint8_t apduLength, const uint8_t* key, uint8_t* iv, uint8_t* ctr0)
 {
-    uint16_t bufLen = 2 + apduLength; // 2 bytes for the length field (uint16_t)
-    // AES-128 operates on blocks of 16 bytes, add padding
-    uint16_t bufLenPadded = (bufLen + 15) / 16 * 16;
-    uint8_t buffer[bufLenPadded];
-    // Make sure to have zeroes everywhere, because of the padding
-    memset(buffer, 0x00, bufLenPadded);
+    // CCM without confidentiality: SCF and APDU are both associated data, there is no payload.
+    // So the payload length in block B0 (iv) has to be 0 too.
+    uint8_t associatedData[1 + apduLength];
+    associatedData[0] = scf;
+    memcpy(&associatedData[1], apdu, apduLength);
 
-    uint8_t* pBuf = buffer;
-
-    pBuf = pushWord(apduLength, pBuf);
-    pBuf = pushByteArray(apdu, apduLength, pBuf);
-
-    encryptAesCbc(buffer, bufLenPadded, iv, key);
-    xcryptAesCtr(buffer, 4, ctr0, key); // 4 bytes only for the MAC
+    uint8_t buffer[4];
+    pushInt(calcConfAuthMac(associatedData, sizeof(associatedData), apdu, 0, key, iv), buffer);
+    xcryptAesCtr(buffer, sizeof(buffer), ctr0, key);
 
     uint32_t mac;
-    popInt(mac, &buffer[0]);
+    popInt(mac, buffer);
 
     return mac;
 }
@@ -782,6 +777,13 @@ bool SecureApplicationLayer::decrypt(uint8_t* plainApdu, uint16_t plainApduLengt
     bool authOnly = (sai == 0);
     uint8_t service = (scf & 0x07); // only 0x0 (S-A_Data-PDU), 0x2 (S-A_Sync_Req-PDU) or 0x3 (S-A_Sync_Rsp-PDU) are valid values
 
+    // sync.req and sync.res are always sent with auth+conf
+    if (authOnly && service != kSecureDataPdu)
+    {
+        println("security failure: only S-A_Data can be sent with auth only");
+        return false;
+    }
+
     if (systemBroadcast != systemBcast)
     {
         println("SBC flag in SCF does not match actual communication mode!");
@@ -891,7 +893,7 @@ bool SecureApplicationLayer::decrypt(uint8_t* plainApdu, uint16_t plainApduLengt
       printHex("dst: ", (uint8_t*) &dstAddr, 2);
       print("dstAddrisGroup: ");println(dstAddrIsGroupAddr ? "true" : "false");
   */
-    block0(iv, seqNum, srcAddr, dstAddr, dstAddrIsGroupAddr, extendedFrameFormat, tpci | (SecureService >> 8), SecureService & 0x00FF, remainingPlainApduLength);
+    block0(iv, seqNum, srcAddr, dstAddr, dstAddrIsGroupAddr, extendedFrameFormat, tpci | (SecureService >> 8), SecureService & 0x00FF, authOnly ? 0 : remainingPlainApduLength);
 
     // Clear block counter0 buffer
     uint8_t ctr0[16] = {0x00};
@@ -906,7 +908,7 @@ bool SecureApplicationLayer::decrypt(uint8_t* plainApdu, uint16_t plainApduLengt
         // APDU is already plain, no decryption needed
 
         // Only check the MAC
-        uint32_t calculatedMac = calcAuthOnlyMac(plainApdu, remainingPlainApduLength, key, iv, ctr0);
+        uint32_t calculatedMac = calcAuthOnlyMac(scf, plainApdu, remainingPlainApduLength, key, iv, ctr0);
         if (calculatedMac != mac)
         {
             // security failure
@@ -918,8 +920,6 @@ bool SecureApplicationLayer::decrypt(uint8_t* plainApdu, uint16_t plainApduLengt
 
             return false;
         }
-
-        memcpy(plainApdu, secureAsdu, remainingPlainApduLength);
     }
     else
     {
@@ -986,29 +986,28 @@ bool SecureApplicationLayer::decrypt(uint8_t* plainApdu, uint16_t plainApduLengt
             receivedSyncResponse(srcAddr, secCtrl, plainApdu);
             return false;
         }
-        else
-        {
-            if (srcAddr == _deviceObj.individualAddress())
-            {
-                print("Update our next ");
-                print(toolAccess ? "tool access" : "");
-                print(" seq from ");
-                print(srcAddr, HEX);
-                print(" -> (+1) ");
-                println(receivedSeqNumber, HEX);
-                updateSequenceNumber(toolAccess, receivedSeqNumber + 1);
-            }
-            else
-            {
-                print("Update last valid ");
-                print(toolAccess ? "tool access" : "");
-                print(" seq from ");
-                print(srcAddr, HEX);
-                print(" -> ");
-                println(receivedSeqNumber, HEX);
-                updateLastValidSequence(toolAccess, srcAddr, receivedSeqNumber);
-            }
-        }
+    }
+
+    // Only S-A_Data gets here, with auth only as well as with auth+conf
+    if (srcAddr == _deviceObj.individualAddress())
+    {
+        print("Update our next ");
+        print(toolAccess ? "tool access" : "");
+        print(" seq from ");
+        print(srcAddr, HEX);
+        print(" -> (+1) ");
+        println(receivedSeqNumber, HEX);
+        updateSequenceNumber(toolAccess, receivedSeqNumber + 1);
+    }
+    else
+    {
+        print("Update last valid ");
+        print(toolAccess ? "tool access" : "");
+        print(" seq from ");
+        print(srcAddr, HEX);
+        print(" -> ");
+        println(receivedSeqNumber, HEX);
+        updateLastValidSequence(toolAccess, srcAddr, receivedSeqNumber);
     }
 
     return true;
@@ -1060,11 +1059,6 @@ bool SecureApplicationLayer::secure(uint8_t* buffer, uint16_t service, uint16_t 
 
     if (toolAccess)
     {
-        if (!confidentiality)
-        {
-            println("Error: tool access requires auth+conf security");
-            return false;
-        }
         if (dstAddrIsGroupAddr && dstAddr != 0)
         {
             println("Error: tool access requires individual address");
@@ -1163,7 +1157,7 @@ bool SecureApplicationLayer::secure(uint8_t* buffer, uint16_t service, uint16_t 
         printHex("dst: ", (uint8_t*) &dstAddr, 2);
         print("dstAddrisGroup: ");println(dstAddrIsGroupAddr ? "true" : "false");
     */
-    block0(iv, seq, srcAddr, dstAddr, dstAddrIsGroupAddr, extendedFrameFormat, tpci, apci, apduLength);
+    block0(iv, seq, srcAddr, dstAddr, dstAddrIsGroupAddr, extendedFrameFormat, tpci, apci, confidentiality ? apduLength : 0);
 
     // Clear block counter0 buffer
     uint8_t ctr0[16] = {0x00};
@@ -1195,7 +1189,7 @@ bool SecureApplicationLayer::secure(uint8_t* buffer, uint16_t service, uint16_t 
     else
     {
         // Do calculations for AuthOnly
-        uint32_t tmpMac = calcAuthOnlyMac(apdu, apduLength, key, iv, ctr0);
+        uint32_t tmpMac = calcAuthOnlyMac(scf, apdu, apduLength, key, iv, ctr0);
 
         pBuf = pushByteArray(apdu, apduLength, pBuf); // Plain APDU
         pBuf = pushInt(tmpMac, pBuf);                 // MAC
