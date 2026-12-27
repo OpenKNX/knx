@@ -302,7 +302,11 @@ void BauSystemB::restartRequestIndication(Priority priority, HopCountType hopTyp
         if (_beforeRestart != 0)
             _beforeRestart();
         applicationLayer().restartResponse(AckRequested, priority, hopType, asap, secCtrl, errorCode, (errorCode == 0) ? kRestartProcessTime : 0);
-        doMasterReset(eraseCode, channel);
+
+        // The reset itself is done in processPendingRestart(): until the restart the application still uses its
+        // parameters and the confirmation of the response has to be decoded with the current tool key.
+        _pendingEraseCode = eraseCode;
+        _pendingEraseChannel = channel;
     }
     else
     {
@@ -327,6 +331,12 @@ void BauSystemB::processPendingRestart()
         return;
 
     _restartPending = false;
+
+    if (_pendingEraseCode != EraseCode::Void)
+    {
+        doMasterReset(_pendingEraseCode, _pendingEraseChannel);
+        _pendingEraseCode = EraseCode::Void;
+    }
 
     // Flush the EEPROM before resetting
     _memory.writeMemory();

@@ -141,6 +141,8 @@ class BauSystemB : protected BusAccessUnit
     uint32_t _restartDelay = 0;
     bool _restartPending = false;
     uint32_t _restartPendingSince = 0;
+    EraseCode _pendingEraseCode = EraseCode::Void; // master reset to apply right before the restart
+    uint8_t _pendingEraseChannel = 0;
     BeforeRestartCallback _beforeRestart = 0;
     FunctionPropertyCallback _functionProperty = 0;
     FunctionPropertyCallback _functionPropertyState = 0;
