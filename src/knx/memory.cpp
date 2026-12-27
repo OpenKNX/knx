@@ -143,42 +143,50 @@ void Memory::readMemory()
     println("restored TableObjects");
 }
 
+// Writes to the non volatile memory, one piece after the other
+class MemorySink : public SaveSink
+{
+  public:
+    MemorySink(Platform& platform) : _platform(platform) {}
+
+    void write(const uint8_t* data, size_t size) override
+    {
+        if (size > 0)
+            _flashPos = _platform.writeNonVolatileMemory(_flashPos, const_cast<uint8_t*>(data), size);
+    }
+
+  private:
+    Platform& _platform;
+    uint32_t _flashPos = 0;
+};
+
 void Memory::writeMemory()
 {
-    // first get the necessary size of the writeBuffer
-    uint16_t writeBufferSize = _metadataSize;
-    for (int i = 0; i < _saveCount; i++)
-        writeBufferSize = MAX(writeBufferSize, _saveRestores[i]->saveSize());
+    // No buffer for a whole object here: the security object has several KB, that neither fits on the stack
+    // (4 KB per core on RP2040) nor is it certain to be available as one block of heap (ESP32).
+    MemorySink sink(_platform);
 
-    for (int i = 0; i < _tableObjCount; i++)
-        writeBufferSize = MAX(writeBufferSize, _tableObjects[i]->saveSize() + 2 /*for memory pos*/);
-    
-    uint8_t buffer[writeBufferSize];
-    uint32_t flashPos = 0;
-    uint8_t* bufferPos = buffer;
-
-    bufferPos = pushWord(_deviceObject.apiVersion, bufferPos);
-    bufferPos = pushWord(_deviceObject.manufacturerId(), bufferPos);
-    bufferPos = pushByteArray(_deviceObject.hardwareType(), LEN_HARDWARE_TYPE, bufferPos);
-    bufferPos = pushWord(_deviceObject.version(), bufferPos);
-
-    flashPos = _platform.writeNonVolatileMemory(flashPos, buffer, bufferPos - buffer);
+    uint8_t header[6 + LEN_HARDWARE_TYPE];
+    uint8_t* headerPos = header;
+    headerPos = pushWord(_deviceObject.apiVersion, headerPos);
+    headerPos = pushWord(_deviceObject.manufacturerId(), headerPos);
+    headerPos = pushByteArray(_deviceObject.hardwareType(), LEN_HARDWARE_TYPE, headerPos);
+    headerPos = pushWord(_deviceObject.version(), headerPos);
+    sink.write(header, headerPos - header);
 
     print("save saveRestores ");
     println(_saveCount);
     for (int i = 0; i < _saveCount; i++)
-    {
-        bufferPos = _saveRestores[i]->save(buffer);
-        flashPos = _platform.writeNonVolatileMemory(flashPos, buffer, bufferPos - buffer);
-    }
+        _saveRestores[i]->saveTo(sink);
 
     print("save tableobjs ");
     println(_tableObjCount);
     for (int i = 0; i < _tableObjCount; i++)
     {
-        bufferPos = _tableObjects[i]->save(buffer);
+        _tableObjects[i]->saveTo(sink);
 
         //save to size of the memoryblock for tableobject too, so that we can rebuild the usedList and freeList
+        uint16_t blockSize = 0;
         if (_tableObjects[i]->_data != nullptr)
         {
             MemoryBlock* block = findBlockInList(_usedList, _tableObjects[i]->_data);
@@ -187,14 +195,14 @@ void Memory::writeMemory()
                 println("_data of TableObject not in _usedList");
                 _platform.fatalError();
             }
-            bufferPos = pushWord(block->size, bufferPos);
+            blockSize = block->size;
         }
-        else
-            bufferPos = pushWord(0, bufferPos);
 
-        flashPos = _platform.writeNonVolatileMemory(flashPos, buffer, bufferPos - buffer);
+        uint8_t blockSizeData[sizeof(blockSize)];
+        pushWord(blockSize, blockSizeData);
+        sink.write(blockSizeData, sizeof(blockSizeData));
     }
-    
+
     _platform.commitNonVolatileMemory();
 }
 

@@ -151,6 +151,17 @@ Property* InterfaceObject::property(PropertyID id)
 }
 
 
+void InterfaceObject::savePropertiesTo(SaveSink& sink)
+{
+    for (int i = 0; i < _propertyCount; i++)
+    {
+        Property* prop = _properties[i];
+        if (prop->WriteEnable())
+            prop->saveTo(sink);
+    }
+}
+
+
 uint8_t* InterfaceObject::save(uint8_t* buffer)
 {
     for (int i = 0; i < _propertyCount; i++)

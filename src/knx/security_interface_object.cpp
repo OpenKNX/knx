@@ -206,6 +206,13 @@ uint8_t* SecurityInterfaceObject::save(uint8_t* buffer)
     return InterfaceObject::save(buffer);
 }
 
+void SecurityInterfaceObject::saveTo(SaveSink& sink)
+{
+    const uint8_t state[] = {(uint8_t)_state, (uint8_t)_securityModeEnabled};
+    sink.write(state, sizeof(state));
+    savePropertiesTo(sink);
+}
+
 const uint8_t* SecurityInterfaceObject::restore(const uint8_t* buffer)
 {
     uint8_t state = 0;

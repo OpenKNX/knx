@@ -178,6 +178,17 @@ uint8_t* DataProperty::save(uint8_t* buffer)
 }
 
 
+void DataProperty::saveTo(SaveSink& sink)
+{
+    uint8_t elements[sizeof(_currentElements)];
+    pushWord(_currentElements, elements);
+    sink.write(elements, sizeof(elements));
+
+    if (_currentElements > 0)
+        sink.write(_data, (size_t)_currentElements * ElementSize());
+}
+
+
 const uint8_t* DataProperty::data()
 {
     return _data;

@@ -50,6 +50,7 @@ public:
   uint8_t* save(uint8_t* buffer) override;
   const uint8_t* restore(const uint8_t* buffer) override;
   uint16_t saveSize() override;
+  void saveTo(SaveSink& sink) override;
 
 private:
   void setSecurityMode(bool enabled);

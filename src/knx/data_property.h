@@ -16,6 +16,7 @@ class DataProperty : public Property
     uint8_t* save(uint8_t* buffer) override;
     const uint8_t* restore(const uint8_t* buffer) override;
     uint16_t saveSize() override;
+    void saveTo(SaveSink& sink) override;
     /**
      * Allocate the memory for all elements at once with the first write, instead of growing with every write.
      * For large tables that are written in many telegrams: growing needs the old and the new block at the same time

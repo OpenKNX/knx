@@ -1,5 +1,15 @@
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
+
+/**
+ * Receives the state of an object piece by piece while it is saved.
+ */
+class SaveSink
+{
+  public:
+    virtual void write(const uint8_t* data, size_t size) = 0;
+};
 
 /**
  * Interface for classes that can save and restore data from a buffer. 
@@ -39,5 +49,16 @@ class SaveRestore
     virtual uint16_t saveSize()
     {
         return 0;
+    }
+
+    /**
+     * Writes the same octets as save() to the sink. This default collects them in a buffer of saveSize() on the
+     * stack. Objects with a large state have to override it and write their data in pieces.
+     */
+    virtual void saveTo(SaveSink& sink)
+    {
+        const uint16_t size = saveSize();
+        uint8_t buffer[size > 0 ? size : 1];
+        sink.write(buffer, save(buffer) - buffer);
     }
 };
