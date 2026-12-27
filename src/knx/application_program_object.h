@@ -10,6 +10,7 @@ class ApplicationProgramObject : public TableObject
     uint8_t* save(uint8_t* buffer) override;
     const uint8_t* restore(const uint8_t* buffer) override;
     uint16_t saveSize() override;
+    void masterReset(EraseCode eraseCode, uint8_t channel) override;
     uint8_t* data(uint32_t addr);
     uint8_t getByte(uint32_t addr);
     uint16_t getWord(uint32_t addr);

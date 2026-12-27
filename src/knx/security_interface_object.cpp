@@ -432,13 +432,38 @@ void SecurityInterfaceObject::errorCode(ErrorCode errorCode)
 
 void SecurityInterfaceObject::masterReset(EraseCode eraseCode, uint8_t channel)
 {
-    if (eraseCode == FactoryReset)
-    {
-        // TODO handle different erase codes
-        println("Factory reset of security interface object requested.");
-        setSecurityMode(false);
-        property(PID_TOOL_KEY)->write(1, 1, _fdsk);
-    }
+    if (!isFactoryReset(eraseCode))
+        return;
+
+    println("Factory reset of security interface object requested.");
+    setSecurityMode(false);
+    loadState(LS_UNLOADED);
+
+    clearTable(PID_P2P_KEY_TABLE);
+    clearTable(PID_GRP_KEY_TABLE);
+    clearTable(PID_SECURITY_INDIVIDUAL_ADDRESS_TABLE);
+    clearTable(PID_ZONE_KEY_TABLE);
+    clearTable(PID_GO_SECURITY_FLAGS);
+    clearTable(PID_ROLE_TABLE);
+    property(PID_TOOL_KEY)->write(1, 1, _fdsk);
+
+    // The sequence numbers for sending are kept on purpose: the FDSK is the same after every factory reset,
+    // starting again would reuse sequence numbers with the same key.
+}
+
+void SecurityInterfaceObject::clearTable(PropertyID id)
+{
+    const uint16_t elements = getNumberOfElements(id);
+    if (elements == 0)
+        return;
+
+    // A property with a single element can not be emptied, so always overwrite the content too
+    const uint8_t zero[20] = {0}; // largest element: PDT_GENERIC_20
+    for (uint16_t i = 1; i <= elements; i++)
+        property(id)->write(i, 1, zero);
+
+    const uint8_t noElements[2] = {0};
+    property(id)->write(0, 1, noElements);
 }
 
 const uint8_t* SecurityInterfaceObject::toolKey()

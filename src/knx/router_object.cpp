@@ -543,11 +543,7 @@ void RouterObject::masterReset(EraseCode eraseCode, uint8_t channel)
     println(channel);
 #endif
 
-    if (eraseCode == FactoryReset)
-    {
-        // TODO: handle different erase codes
-        println("Factory reset of router object with filter table requested.");
-    }
+    TableObject::masterReset(eraseCode, channel);
 }
 
 bool RouterObject::isGroupAddressInFilterTable(uint16_t groupAddress)

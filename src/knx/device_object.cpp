@@ -121,6 +121,19 @@ uint16_t DeviceObject::saveSize()
     return 2 + InterfaceObject::saveSize();
 }
 
+void DeviceObject::masterReset(EraseCode eraseCode, uint8_t channel)
+{
+    if (isFactoryReset(eraseCode))
+    {
+        property(PID_DEVICE_CONTROL)->write((uint8_t)0);
+        property(PID_ROUTING_COUNT)->write((uint8_t)(6 << 4));
+        progMode(false);
+    }
+
+    if (eraseCode == FactoryReset || eraseCode == ResetIA)
+        individualAddress(kDefaultAddress);
+}
+
 uint16_t DeviceObject::individualAddress()
 {
     return _ownAddress;

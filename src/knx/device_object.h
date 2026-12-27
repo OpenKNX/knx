@@ -15,6 +15,7 @@ public:
     uint8_t* save(uint8_t* buffer) override;
     const uint8_t* restore(const uint8_t* buffer) override;
     uint16_t saveSize() override;
+    void masterReset(EraseCode eraseCode, uint8_t channel) override;
 
     uint16_t individualAddress();
     void individualAddress(uint16_t value);
@@ -42,10 +43,13 @@ public:
     void rfDomainAddress(uint8_t* value);
     uint8_t defaultHopCount();
 private:
-    uint8_t _prgMode = 0;
+    // PA in ex-factory state
 #if MASK_VERSION == 0x091A || MASK_VERSION == 0x2920
-    uint16_t _ownAddress = 0xFF00; // 15.15.0; couplers have 15.15.0 as default PA
+    static constexpr uint16_t kDefaultAddress = 0xFF00; // 15.15.0; couplers have 15.15.0 as default PA
 #else
-    uint16_t _ownAddress = 0xFFFF; // 15.15.255;
+    static constexpr uint16_t kDefaultAddress = 0xFFFF; // 15.15.255;
 #endif
+
+    uint8_t _prgMode = 0;
+    uint16_t _ownAddress = kDefaultAddress;
 };

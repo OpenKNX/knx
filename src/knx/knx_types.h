@@ -250,6 +250,11 @@ enum EraseCode
     FactoryResetWithoutIA = 0x07
 };
 
+inline bool isFactoryReset(EraseCode eraseCode)
+{
+    return eraseCode == FactoryReset || eraseCode == FactoryResetWithoutIA;
+}
+
 enum DptMedium
 {
     // DPT_Medium (20.1004), range 0-255

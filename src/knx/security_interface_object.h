@@ -78,6 +78,7 @@ private:
   void endSave();
 
   void setSecurityMode(bool enabled);
+  void clearTable(PropertyID id);
 
   void clearFailureLog();
   void getFailureCounters(uint8_t* data);
