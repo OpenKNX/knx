@@ -511,7 +511,7 @@ void ApplicationLayer::restartRequest(AckType ack, Priority priority, HopCountTy
     individualSend(ack, hopType, priority, _connectedTsap, apdu, secCtrl);
 }
 
-void ApplicationLayer::restartResponse(AckType ack, Priority priority, HopCountType hopType, const SecurityControl& secCtrl, uint8_t errorCode, uint16_t processTime)
+void ApplicationLayer::restartResponse(AckType ack, Priority priority, HopCountType hopType, uint16_t asap, const SecurityControl& secCtrl, uint8_t errorCode, uint16_t processTime)
 {
     CemiFrame frame(4);
     APDU& apdu = frame.apdu();
@@ -522,7 +522,7 @@ void ApplicationLayer::restartResponse(AckType ack, Priority priority, HopCountT
     data[2] = processTime >> 8;
     data[3] = processTime & 0xFF;
 
-    individualSend(ack, hopType, priority, _connectedTsap, apdu, secCtrl);
+    individualSend(ack, hopType, priority, asap, apdu, secCtrl);
 }
 
 //TODO: ApplicationLayer::systemNetworkParameterReadRequest()

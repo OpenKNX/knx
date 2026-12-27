@@ -284,7 +284,7 @@ void BauSystemB::restartRequestIndication(Priority priority, HopCountType hopTyp
         println("Restart denied by access policy");
         // A basic restart has no response; a master reset is answered with "access denied"
         if (restartType == RestartType::MasterReset)
-            applicationLayer().restartResponse(AckRequested, priority, hopType, secCtrl, kRestartErrorAccessDenied, 0);
+            applicationLayer().restartResponse(AckRequested, priority, hopType, asap, secCtrl, kRestartErrorAccessDenied, 0);
         return;
     }
 
@@ -301,7 +301,7 @@ void BauSystemB::restartRequestIndication(Priority priority, HopCountType hopTyp
         // Processing time is kRestartProcessTime (example 3 seconds) that we require for the applying the master reset with restart
         if (_beforeRestart != 0)
             _beforeRestart();
-        applicationLayer().restartResponse(AckRequested, priority, hopType, secCtrl, errorCode, (errorCode == 0) ? kRestartProcessTime : 0);
+        applicationLayer().restartResponse(AckRequested, priority, hopType, asap, secCtrl, errorCode, (errorCode == 0) ? kRestartProcessTime : 0);
         doMasterReset(eraseCode, channel);
     }
     else
