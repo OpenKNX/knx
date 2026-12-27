@@ -424,10 +424,29 @@ void BauSystemB::propertyValueExtWriteIndication(Priority priority, HopCountType
         returnCode = ReturnCodes::AddressVoid;
     else if (!propertyAccessPermitted(obj, propertyId, secCtrl, AccessType::Write))
         returnCode = ReturnCodes::AccessDenied;
-    else if (!propertyWriteFits(obj->property((PropertyID)propertyId), propertyId, startIndex, numberOfElements, data, length))
-        returnCode = ReturnCodes::DataOverflow;
     else
-        obj->writeProperty((PropertyID)propertyId, startIndex, data, numberOfElements);
+    {
+        Property *prop = obj->property((PropertyID)propertyId);
+        if (prop == nullptr)
+            returnCode = ReturnCodes::AddressVoid;
+        else if (!propertyWriteFits(prop, propertyId, startIndex, numberOfElements, data, length))
+            returnCode = ReturnCodes::DataOverflow;
+        else
+        {
+            // writeProperty() sets numberOfElements to the number of written elements, 0 if the write was rejected
+            const uint16_t endIndex = startIndex + numberOfElements;
+            obj->writeProperty((PropertyID)propertyId, startIndex, data, numberOfElements);
+            if (numberOfElements == 0)
+            {
+                if (endIndex > prop->MaxElements() + 1)
+                    returnCode = ReturnCodes::DataOverflow;
+                else if (startIndex > 0 && endIndex > startIndex && prop->isDataProperty())
+                    returnCode = ReturnCodes::MemoryError; // not enough memory for the elements
+                else
+                    returnCode = ReturnCodes::DataVoid;
+            }
+        }
+    }
 
     if (confirmed)
     {
@@ -490,39 +509,47 @@ void BauSystemB::propertyValueReadIndication(Priority priority, HopCountType hop
 void BauSystemB::propertyValueExtReadIndication(Priority priority, HopCountType hopType, uint16_t asap, const SecurityControl &secCtrl, ObjectType objectType, uint8_t objectInstance,
                                                 uint8_t propertyId, uint8_t numberOfElements, uint16_t startIndex)
 {
+    uint8_t returnCode = ReturnCodes::Success;
     uint8_t size = 0;
     uint8_t elementCount = numberOfElements;
+
+    // Reading the current number of elements is always answered with nr_of_elem = 1 (03_03_07 A_PropertyExtValue_Read)
+    if (startIndex == 0 && elementCount > 1)
+        elementCount = 1;
+
     InterfaceObject *obj = getInterfaceObject(objectType, objectInstance);
-    if (obj && !propertyAccessPermitted(obj, propertyId, secCtrl, AccessType::Read))
-        obj = nullptr; // standard error handling: response with nr_of_elem = 0
-    if (obj)
+    if (!obj || !obj->property((PropertyID)propertyId))
+        returnCode = ReturnCodes::AddressVoid;
+    else if (!propertyAccessPermitted(obj, propertyId, secCtrl, AccessType::Read))
+        returnCode = ReturnCodes::AccessDenied;
+    else if (startIndex > 0)
     {
-        uint8_t elementSize = obj->propertySize((PropertyID)propertyId);
-        if (startIndex > 0)
-        {
-            // Computed in 16 bit: in 8 bit the product wrapped, sized the stack array too small and
-            // readProperty() wrote past it. A value that does not fit the response is answered with zero
-            // elements and no data (03_03_07 3.4.4.1 p.63).
-            uint16_t total = (uint16_t)elementSize * numberOfElements;
-            if (total > kPropertyValueExtReadMax)
-            {
-                elementCount = 0;
-                total = 0;
-            }
-            size = (uint8_t)total;
-        }
+        // Computed in 16 bit: in 8 bit the product wrapped, sized the stack array too small and
+        // readProperty() wrote past it.
+        const uint16_t total = (uint16_t)obj->propertySize((PropertyID)propertyId) * numberOfElements;
+        if (total > kPropertyValueExtReadMax)
+            returnCode = ReturnCodes::ExceedsMaxApduLength;
         else
-            size = sizeof(uint16_t); // size of propert array entry 0 which is the size
+            size = (uint8_t)total;
     }
     else
-        elementCount = 0;
+        size = sizeof(uint16_t); // size of property array entry 0 which contains the current number of elements
 
-    uint8_t data[size > 0 ? size : 1]; // a zero-length array is undefined
-    if(obj)
+    uint8_t data[size > 0 ? size : 1]; // at least one octet for the return code
+    if (returnCode == ReturnCodes::Success)
+    {
         obj->readProperty((PropertyID)propertyId, startIndex, elementCount, data);
+        if (elementCount == 0) // the requested elements do not exist
+            returnCode = ReturnCodes::AddressVoid;
+    }
 
-    if (elementCount == 0)
-        size = 0;
+    // Negative response: nr_of_elem = 0 and the data field contains the return code (03_03_07 A_PropertyExtValue_Read)
+    if (returnCode != ReturnCodes::Success)
+    {
+        elementCount = 0;
+        data[0] = returnCode;
+        size = 1;
+    }
 
     applicationLayer().propertyValueExtReadResponse(AckRequested, priority, hopType, asap, secCtrl, objectType, objectInstance, propertyId, elementCount,
                                                     startIndex, data, size);
@@ -537,9 +564,10 @@ void BauSystemB::functionPropertyCommandIndication(Priority priority, HopCountTy
     bool handled = false;
 
     InterfaceObject *obj = getInterfaceObject(objectIndex);
-    if (obj)
+    Property *prop = obj ? obj->property((PropertyID)propertyId) : nullptr;
+    if (prop)
     {
-        if (obj->property((PropertyID)propertyId)->Type() == PDT_FUNCTION)
+        if (prop->Type() == PDT_FUNCTION)
         {
             if (propertyAccessPermitted(obj, propertyId, secCtrl, AccessType::Write))
                 obj->command((PropertyID)propertyId, data, length, resultData, resultLength);
@@ -575,12 +603,13 @@ void BauSystemB::functionPropertyStateIndication(Priority priority, HopCountType
     uint8_t resultData[kFunctionPropertyResultBufferMaxSize];
     uint8_t resultLength = sizeof(resultData); // tell the callee the maximum size of the buffer
 
-    bool handled = true;
+    bool handled = false;
 
     InterfaceObject *obj = getInterfaceObject(objectIndex);
-    if (obj)
+    Property *prop = obj ? obj->property((PropertyID)propertyId) : nullptr;
+    if (prop)
     {
-        if (obj->property((PropertyID)propertyId)->Type() == PDT_FUNCTION)
+        if (prop->Type() == PDT_FUNCTION)
         {
             if (propertyAccessPermitted(obj, propertyId, secCtrl, AccessType::Read))
                 obj->state((PropertyID)propertyId, data, length, resultData, resultLength);
@@ -617,9 +646,10 @@ void BauSystemB::functionPropertyExtCommandIndication(Priority priority, HopCoun
     uint8_t resultLength = 1; // we always have to include the return code at least
 
     InterfaceObject *obj = getInterfaceObject(objectType, objectInstance);
-    if (obj)
+    Property *prop = obj ? obj->property((PropertyID)propertyId) : nullptr;
+    if (prop)
     {
-        PropertyDataType propType = obj->property((PropertyID)propertyId)->Type();
+        PropertyDataType propType = prop->Type();
 
         if (!propertyAccessPermitted(obj, propertyId, secCtrl, AccessType::Write))
         {
@@ -629,8 +659,7 @@ void BauSystemB::functionPropertyExtCommandIndication(Priority priority, HopCoun
         else if (propType == PDT_FUNCTION)
         {
             // The first byte is reserved and 0 for PDT_FUNCTION
-            uint8_t reservedByte = data[0];
-            if (reservedByte != 0x00)
+            if (length == 0 || data[0] != 0x00)
             {
                 resultData[0] = ReturnCodes::DataVoid;
             }
@@ -665,7 +694,8 @@ void BauSystemB::functionPropertyExtCommandIndication(Priority priority, HopCoun
     }
     else
     {
-        resultData[0] = ReturnCodes::GenericError;
+        // the object or the property does not exist
+        resultData[0] = ReturnCodes::AddressVoid;
     }
 
     applicationLayer().functionPropertyExtStateResponse(AckRequested, priority, hopType, asap, secCtrl, objectType, objectInstance, propertyId, resultData, resultLength);
@@ -675,12 +705,13 @@ void BauSystemB::functionPropertyExtStateIndication(Priority priority, HopCountT
                                                     uint8_t propertyId, uint8_t *data, uint8_t length)
 {
     uint8_t resultData[kFunctionPropertyResultBufferMaxSize];
-    uint8_t resultLength = sizeof(resultData); // tell the callee the maximum size of the buffer
+    uint8_t resultLength = 1; // we always have to include the return code at least
 
     InterfaceObject *obj = getInterfaceObject(objectType, objectInstance);
-    if (obj)
+    Property *prop = obj ? obj->property((PropertyID)propertyId) : nullptr;
+    if (prop)
     {
-        PropertyDataType propType = obj->property((PropertyID)propertyId)->Type();
+        PropertyDataType propType = prop->Type();
 
         if (!propertyAccessPermitted(obj, propertyId, secCtrl, AccessType::Read))
         {
@@ -690,8 +721,7 @@ void BauSystemB::functionPropertyExtStateIndication(Priority priority, HopCountT
         else if (propType == PDT_FUNCTION)
         {
             // The first byte is reserved and 0 for PDT_FUNCTION
-            uint8_t reservedByte = data[0];
-            if (reservedByte != 0x00)
+            if (length == 0 || data[0] != 0x00)
             {
                 resultData[0] = ReturnCodes::DataVoid;
             }
@@ -717,7 +747,8 @@ void BauSystemB::functionPropertyExtStateIndication(Priority priority, HopCountT
     }
     else
     {
-        resultData[0] = ReturnCodes::GenericError;
+        // the object or the property does not exist
+        resultData[0] = ReturnCodes::AddressVoid;
     }
 
     applicationLayer().functionPropertyExtStateResponse(AckRequested, priority, hopType, asap, secCtrl, objectType, objectInstance, propertyId, resultData, resultLength);
