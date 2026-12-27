@@ -155,12 +155,23 @@ class MemorySink : public SaveSink
             _flashPos = _platform.writeNonVolatileMemory(_flashPos, const_cast<uint8_t*>(data), size);
     }
 
+    void eraseUntil(uint32_t end)
+    {
+        uint8_t erased[64];
+        memset(erased, 0xFF, sizeof(erased));
+        while (_flashPos < end)
+        {
+            const uint32_t remaining = end - _flashPos;
+            write(erased, remaining < sizeof(erased) ? remaining : sizeof(erased));
+        }
+    }
+
   private:
     Platform& _platform;
     uint32_t _flashPos = 0;
 };
 
-void Memory::writeMemory()
+void Memory::writeMemory(bool eraseUnused)
 {
     // No buffer for a whole object here: the security object has several KB, that neither fits on the stack
     // (4 KB per core on RP2040) nor is it certain to be available as one block of heap (ESP32).
@@ -202,6 +213,11 @@ void Memory::writeMemory()
         pushWord(blockSize, blockSizeData);
         sink.write(blockSizeData, sizeof(blockSizeData));
     }
+
+    // The saved objects have a variable size: after a factory reset they are a lot shorter and the old keys would remain
+    // behind them. Without any table in use the memory of the tables can be erased too.
+    if (eraseUnused)
+        sink.eraseUntil(_usedList == nullptr ? _platform.getNonVolatileMemorySize() : _metadataSize);
 
     _platform.commitNonVolatileMemory();
 }

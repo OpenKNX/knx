@@ -332,6 +332,7 @@ void BauSystemB::processPendingRestart()
 
     _restartPending = false;
 
+    const bool factoryReset = isFactoryReset(_pendingEraseCode);
     if (_pendingEraseCode != EraseCode::Void)
     {
         doMasterReset(_pendingEraseCode, _pendingEraseChannel);
@@ -339,7 +340,7 @@ void BauSystemB::processPendingRestart()
     }
 
     // Flush the EEPROM before resetting
-    _memory.writeMemory();
+    _memory.writeMemory(factoryReset);
     _platform.restart();
 }
 
