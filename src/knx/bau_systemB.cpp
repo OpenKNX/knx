@@ -13,7 +13,10 @@ enum NmReadSerialNumberType
 
 static constexpr auto kFunctionPropertyResultBufferMaxSize = 0xFF;
 static constexpr auto kRestartProcessTime = 3;
-static constexpr uint8_t kRestartErrorAccessDenied = 0x01; // A_Restart_Response error code "access denied"
+// Error codes of A_Restart_Response
+static constexpr uint8_t kRestartNoError = 0x00;
+static constexpr uint8_t kRestartErrorAccessDenied = 0x01;
+static constexpr uint8_t kRestartErrorNotSupported = 0x02; // unsupported erase code
 // Time between accepting an A_Restart and actually restarting. The stack keeps running in this time, so the
 // TL ack and the A_Restart_Response (master reset) are sent on the bus before the device restarts.
 static constexpr uint32_t kRestartDeferTime = 500;
@@ -110,50 +113,27 @@ bool BauSystemB::propertyAccessPermitted(InterfaceObject* obj, uint8_t propertyI
 
 uint8_t BauSystemB::checkmasterResetValidity(EraseCode eraseCode, uint8_t channel)
 {
-    static constexpr uint8_t successCode = 0x00;      // Where does this come from? It is the code for "success".
-    static constexpr uint8_t invalidEraseCode = 0x02; // Where does this come from? It is the error code for "unspported erase code".
-
+    // TODO: increase download counter except for confirmed restart (PID_DOWNLOAD_COUNTER)
     switch (eraseCode)
     {
-        case EraseCode::ConfirmedRestart: {
+        case EraseCode::ConfirmedRestart:
             println("Confirmed restart requested.");
-            return successCode;
-        }
-        case EraseCode::ResetAP: {
-            // TODO: increase download counter except for confirmed restart (PID_DOWNLOAD_COUNTER)
-            println("ResetAP requested. Not implemented yet.");
-            return successCode;
-        }
-        case EraseCode::ResetIA: {
-            // TODO: increase download counter except for confirmed restart (PID_DOWNLOAD_COUNTER)
-            println("ResetIA requested. Not implemented yet.");
-            return successCode;
-        }
-        case EraseCode::ResetLinks: {
-            // TODO: increase download counter except for confirmed restart (PID_DOWNLOAD_COUNTER)
-            println("ResetLinks requested. Not implemented yet.");
-            return successCode;
-        }
-        case EraseCode::ResetParam: {
-            // TODO: increase download counter except for confirmed restart (PID_DOWNLOAD_COUNTER)
-            println("ResetParam requested. Not implemented yet.");
-            return successCode;
-        }
-        case EraseCode::FactoryReset: {
-            // TODO: increase download counter except for confirmed restart (PID_DOWNLOAD_COUNTER)
+            return kRestartNoError;
+        case EraseCode::FactoryReset:
             println("Factory reset requested. type: with IA");
-            return successCode;
-        }
-        case EraseCode::FactoryResetWithoutIA: {
-            // TODO: increase download counter except for confirmed restart (PID_DOWNLOAD_COUNTER)
+            return kRestartNoError;
+        case EraseCode::FactoryResetWithoutIA:
             println("Factory reset requested. type: without IA");
-            return successCode;
-        }
-        default: {
-            print("Unhandled erase code: ");
+            return kRestartNoError;
+#ifndef USE_DATASECURE
+        case EraseCode::ResetIA:
+            println("ResetIA requested.");
+            return kRestartNoError;
+#endif
+        default:
+            print("Unsupported erase code: ");
             println(eraseCode, HEX);
-            return invalidEraseCode;
-        }
+            return kRestartErrorNotSupported;
     }
 }
 
@@ -278,6 +258,17 @@ void BauSystemB::doMasterReset(EraseCode eraseCode, uint8_t channel)
 
 void BauSystemB::restartRequestIndication(Priority priority, HopCountType hopType, uint16_t asap, const SecurityControl &secCtrl, RestartType restartType, EraseCode eraseCode, uint8_t channel)
 {
+    if (restartType == RestartType::MasterReset)
+    {
+        const uint8_t errorCode = checkmasterResetValidity(eraseCode, channel);
+        if (errorCode != kRestartNoError)
+        {
+            // Nothing to reset, so do not restart either
+            applicationLayer().restartResponse(AckRequested, priority, hopType, asap, secCtrl, errorCode, 0);
+            return;
+        }
+    }
+
     // Access Policy for A_Restart is defined per restart type and erase code (AN193 2.2.4.3)
     if (!isPermitted(restartPolicy(restartType, eraseCode), securityModeEnabled(), secCtrl, AccessType::Write))
     {
@@ -296,12 +287,11 @@ void BauSystemB::restartRequestIndication(Priority priority, HopCountType hopTyp
     }
     else if (restartType == RestartType::MasterReset)
     {
-        uint8_t errorCode = checkmasterResetValidity(eraseCode, channel);
         // We send the restart response now before actually applying the reset values
         // Processing time is kRestartProcessTime (example 3 seconds) that we require for the applying the master reset with restart
         if (_beforeRestart != 0)
             _beforeRestart();
-        applicationLayer().restartResponse(AckRequested, priority, hopType, asap, secCtrl, errorCode, (errorCode == 0) ? kRestartProcessTime : 0);
+        applicationLayer().restartResponse(AckRequested, priority, hopType, asap, secCtrl, kRestartNoError, kRestartProcessTime);
 
         // The reset itself is done in processPendingRestart(): until the restart the application still uses its
         // parameters and the confirmation of the response has to be decoded with the current tool key.
