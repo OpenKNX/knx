@@ -443,9 +443,10 @@ void Memory::addToFreeList(MemoryBlock* block)
     // now check block and block->next
     if ((block->address + block->size) == block->next->address)
     {
-        block->size += block->next->size;
-        block->next = block->next->next;
-        delete block->next;
+        MemoryBlock* merged = block->next;
+        block->size += merged->size;
+        block->next = merged->next;
+        delete merged;
     }
 }
 
