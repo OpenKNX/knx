@@ -96,7 +96,7 @@ SecurityInterfaceObject::SecurityInterfaceObject()
                 resultLength = 1;
             }),
         new DataProperty( PID_P2P_KEY_TABLE, true, PDT_GENERIC_20, 1, ReadLv3 | WriteLv0 ), // written by ETS
-        new DataProperty( PID_GRP_KEY_TABLE, true, PDT_GENERIC_18, 50, ReadLv3 | WriteLv0 ), // written by ETS
+        new DataProperty( PID_GRP_KEY_TABLE, true, PDT_GENERIC_18, KNX_SECURITY_MAX_GROUP_KEYS, ReadLv3 | WriteLv0 ), // written by ETS
         new DataProperty( PID_SECURITY_INDIVIDUAL_ADDRESS_TABLE, true, PDT_GENERIC_08, 32, ReadLv3 | WriteLv0 ), // written by ETS
         new FunctionProperty<SecurityInterfaceObject>(this, PID_SECURITY_FAILURES_LOG,
             // Command Callback of PID_SECURITY_FAILURES_LOG
@@ -169,12 +169,16 @@ SecurityInterfaceObject::SecurityInterfaceObject()
         new DataProperty( PID_SECURITY_REPORT_CONTROL, true, PDT_BINARY_INFORMATION, 1, ReadLv3 | WriteLv0, _secReportCtrl ), // Not implemented
         new DataProperty( PID_SEQUENCE_NUMBER_SENDING, true, PDT_GENERIC_06, 1, ReadLv3 | WriteLv0 ), // Updated by our device accordingly
         new DataProperty( PID_ZONE_KEY_TABLE, true, PDT_GENERIC_19, 1, ReadLv3 | WriteLv0 ), // written by ETS
-        new DataProperty( PID_GO_SECURITY_FLAGS, true, PDT_GENERIC_01, 256, ReadLv3 | WriteLv0 ), // written by ETS
+        new DataProperty( PID_GO_SECURITY_FLAGS, true, PDT_GENERIC_01, KNX_SECURITY_MAX_GROUP_OBJECTS, ReadLv3 | WriteLv0 ), // written by ETS
         new DataProperty( PID_ROLE_TABLE, true, PDT_GENERIC_01, 1, ReadLv3 | WriteLv0 ), // written by ETS
         new DataProperty( PID_ERROR_CODE, false, PDT_ENUM8, 1, ReadLv3 | WriteLv0, (uint8_t)E_NO_FAULT),
         new DataProperty( PID_TOOL_SEQUENCE_NUMBER_SENDING, true, PDT_GENERIC_06, 1, ReadLv3 | WriteLv0 ) // Updated by our device accordingly (non-standardized!)
     };
     initializeProperties(sizeof(properties), properties);
+
+    // Large tables that ETS writes in many telegrams
+    static_cast<DataProperty*>(property(PID_GRP_KEY_TABLE))->allocateAllElements();
+    static_cast<DataProperty*>(property(PID_GO_SECURITY_FLAGS))->allocateAllElements();
 
     // Access Policies according to KNX 3/5/1 clause 6.3 and AN193.
     // All other properties keep the default policy 3FF/0CC.

@@ -6,6 +6,22 @@
 #include "interface_object.h"
 #include "knx_types.h"
 
+// Number of elements of PID_GO_SECURITY_FLAGS. ETS writes one element per group object, so this has to be at least
+// the highest group object number of the application, otherwise ETS aborts the download.
+// Changing it moves the table data in the non volatile memory: the device has to be programmed again.
+#ifndef KNX_SECURITY_MAX_GROUP_OBJECTS
+#define KNX_SECURITY_MAX_GROUP_OBJECTS 256
+#endif
+static_assert(KNX_SECURITY_MAX_GROUP_OBJECTS >= 1 && KNX_SECURITY_MAX_GROUP_OBJECTS <= 4095, "start_index of a property service has 12 bits");
+
+// Number of elements of PID_GRP_KEY_TABLE (18 octets each): one key per secured group address. Has to match
+// MaxSecurityGroupKeyTableEntries in the application XML, otherwise ETS writes more keys than fit and aborts the download.
+// Changing it moves the table data in the non volatile memory: the device has to be programmed again.
+#ifndef KNX_SECURITY_MAX_GROUP_KEYS
+#define KNX_SECURITY_MAX_GROUP_KEYS 50
+#endif
+static_assert(KNX_SECURITY_MAX_GROUP_KEYS >= 1 && KNX_SECURITY_MAX_GROUP_KEYS <= 2047, "the save size of the security object has to fit into 16 bits");
+
 class SecurityInterfaceObject: public InterfaceObject
 {
 public:

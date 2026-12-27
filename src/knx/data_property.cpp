@@ -2,6 +2,7 @@
 #include "bits.h"
 
 #include <cstring>
+#include <new>
 
 uint8_t DataProperty::read(uint16_t start, uint8_t count, uint8_t* data) const
 {
@@ -24,6 +25,35 @@ uint8_t DataProperty::read(uint16_t start, uint8_t count, uint8_t* data) const
     return count;
 }
 
+// Makes room for the given number of elements and keeps the current ones. New elements are 0.
+// Returns false and leaves everything unchanged if there is not enough memory.
+bool DataProperty::reserve(uint16_t elements)
+{
+    if (elements <= _capacity)
+        return true;
+
+    const uint16_t capacity = (_allocateAllElements && elements < _maxElements) ? _maxElements : elements;
+    const size_t size = (size_t)capacity * ElementSize();
+    uint8_t* data = new (std::nothrow) uint8_t[size];
+    if (data == nullptr)
+    {
+        print("DataProperty: not enough memory for PID ");
+        println(_id);
+        return false;
+    }
+
+    memset(data, 0, size);
+    if (_data != nullptr)
+    {
+        memcpy(data, _data, (size_t)_currentElements * ElementSize());
+        delete[] _data;
+    }
+
+    _data = data;
+    _capacity = capacity;
+    return true;
+}
+
 uint8_t DataProperty::write(uint16_t start, uint8_t count, const uint8_t* data)
 {
     if (count == 0 || start > _maxElements || start + count > _maxElements + 1)
@@ -37,6 +67,7 @@ uint8_t DataProperty::write(uint16_t start, uint8_t count, const uint8_t* data)
         {
             // reset _data
             _currentElements = 0;
+            _capacity = 0;
             if (_data)
             {
                 delete[] _data;
@@ -52,19 +83,8 @@ uint8_t DataProperty::write(uint16_t start, uint8_t count, const uint8_t* data)
     start -= 1;
     if (start + count > _currentElements)
     {
-        // reallocate memory for _data
-        uint8_t* oldData = _data;
-        size_t oldDataSize = _currentElements * ElementSize();
-
-        size_t newDataSize = (start + count) * ElementSize();
-        _data = new uint8_t[newDataSize];
-        memset(_data, 0, newDataSize);
-
-        if (oldData != nullptr)
-        {
-            memcpy(_data, oldData, oldDataSize);
-            delete[] oldData;
-        }
+        if (!reserve(start + count))
+            return 0;
 
         _currentElements = start + count;
     }
@@ -129,9 +149,15 @@ const uint8_t* DataProperty::restore(const uint8_t* buffer)
         if (_data != nullptr)
             delete[] _data;
 
-        // new uint8_t[0] is non-null and zero-length; the raw accessors hand that straight to a
-        // fixed-length read, so a zero-element record must clear the pointer instead.
-        _data = (elements > 0) ? new uint8_t[elements * ElementSize()] : nullptr;
+        // A zero-element record must clear the pointer: the raw accessors hand it straight to a fixed-length read.
+        _data = nullptr;
+        _capacity = 0;
+        _currentElements = 0;
+
+        // more elements than possible: the record is damaged or from another firmware
+        if (elements > 0 && (elements > _maxElements || !reserve(elements)))
+            return buffer + (size_t)elements * ElementSize(); // skip the data, the next property follows
+
         _currentElements = elements;
     }
 
