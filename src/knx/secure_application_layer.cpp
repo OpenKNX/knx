@@ -340,12 +340,12 @@ void SecureApplicationLayer::dataBroadcastRequest(AckType ack, HopCountType hopT
         // create secure APDU
         if (createSecureApdu(apdu, secureFrame.apdu(), secCtrl))
         {
-            ApplicationLayer::dataBroadcastRequest(ack, hopType, SystemPriority, secureFrame.apdu(), secCtrl);
+            ApplicationLayer::dataBroadcastRequest(ack, hopType, priority, secureFrame.apdu(), secCtrl);
         }
         return;
     }
 
-    ApplicationLayer::dataBroadcastRequest(ack, hopType, SystemPriority, apdu, secCtrl);
+    ApplicationLayer::dataBroadcastRequest(ack, hopType, priority, apdu, secCtrl);
 }
 
 void SecureApplicationLayer::dataSystemBroadcastRequest(AckType ack, HopCountType hopType, Priority priority, APDU& apdu, const SecurityControl& secCtrl)
@@ -364,12 +364,12 @@ void SecureApplicationLayer::dataSystemBroadcastRequest(AckType ack, HopCountTyp
         // create secure APDU
         if (createSecureApdu(apdu, secureFrame.apdu(), secCtrl))
         {
-            ApplicationLayer::dataSystemBroadcastRequest(ack, hopType, SystemPriority, secureFrame.apdu(), secCtrl);
+            ApplicationLayer::dataSystemBroadcastRequest(ack, hopType, priority, secureFrame.apdu(), secCtrl);
         }
         return;
     }
 
-    ApplicationLayer::dataSystemBroadcastRequest(ack, hopType, SystemPriority, apdu, secCtrl);
+    ApplicationLayer::dataSystemBroadcastRequest(ack, hopType, priority, apdu, secCtrl);
 }
 
 void SecureApplicationLayer::dataIndividualRequest(AckType ack, HopCountType hopType, Priority priority, uint16_t destination, APDU& apdu, const SecurityControl& secCtrl)
