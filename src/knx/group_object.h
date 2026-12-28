@@ -58,7 +58,7 @@ typedef void (*GroupObjectUpdatedHandler)(GroupObject& go);
 /**
  * This class represents a single group object. In german they are called "Kommunikationsobjekt" or "KO".
  */
-class GroupObject
+class GroupObject final
 {
     friend class GroupObjectTableObject;
     GroupObject(const GroupObject& other) = delete;
