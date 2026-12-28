@@ -176,7 +176,7 @@ enum PropertyID
     PID_ZONE_KEY_TABLE = 60,                    // Security keys used for securing zone addressing communication
     PID_GO_SECURITY_FLAGS = 61,                 // Defines the required security requirements for each group object
     PID_ROLE_TABLE = 62,                        // Role table
-    PID_TOOL_SEQUENCE_NUMBER_SENDING = 250,     // Sequence Number used for the next outgoing secure communication (Tool Access only, non-standardized!)
+    PID_TOOL_LAST_VALID_SEQUENCE_NUMBER = 250,  // Last valid Sequence Number received with Tool Access (non-standardized!)
 
     /** Router Object */
     PID_MEDIUM_STATUS = 51,

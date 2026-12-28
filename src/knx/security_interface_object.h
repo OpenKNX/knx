@@ -29,6 +29,15 @@ static_assert(KNX_SECURITY_MAX_GROUP_KEYS >= 1 && KNX_SECURITY_MAX_GROUP_KEYS <=
 #endif
 static_assert(KNX_SECURITY_SEQUENCE_NUMBER_STEP >= 200, "too many flash writes");
 
+// The last valid sequence number of the tool is saved when the tool was quiet for this time (ms) ...
+#ifndef KNX_SECURITY_TOOL_SAVE_DELAY
+#define KNX_SECURITY_TOOL_SAVE_DELAY 10000
+#endif
+// ... but not more often than this (ms), so that a tool that polls the device does not wear out the flash
+#ifndef KNX_SECURITY_TOOL_SAVE_INTERVAL
+#define KNX_SECURITY_TOOL_SAVE_INTERVAL 3600000
+#endif
+
 class SecurityInterfaceObject: public InterfaceObject
 {
 public:
@@ -47,11 +56,13 @@ public:
 
   uint16_t indAddressIndex(uint16_t indAddr);         // returns 1-based index of address in security IA table
 
-  uint64_t sequenceNumber(bool toolAccess);           // returns the next sequence number for sending
-  void setSequenceNumber(bool toolAccess, uint64_t seqNum);
-  bool saveRequired();                                // true if the saved sequence numbers are nearly used up
+  uint64_t sequenceNumber();                          // returns the next sequence number for sending, there is only one for all keys (03_03_07 5.3.1)
+  void setSequenceNumber(uint64_t seqNum);
+  bool saveRequired();                                // true if the sequence numbers have to be saved now
   uint64_t getLastValidSequenceNumber(uint16_t deviceAddr);
   void setLastValidSequenceNumber(uint16_t deviceAddr, uint64_t seqNum);
+  uint64_t getLastValidToolSequenceNumber();          // "Sequence Number for Tool Access"
+  void setLastValidToolSequenceNumber(uint64_t seqNum);
 
   DataSecurity getGroupObjectSecurity(uint16_t index);
 
@@ -62,18 +73,18 @@ public:
   void saveTo(SaveSink& sink) override;
 
 private:
-  // Next sequence number for sending and the value that is saved in the flash, up to which it may be used
-  struct SequenceNumber
-  {
-    uint64_t next = 1; // 0 is not valid
-    uint64_t saved = 0;
-  };
-  SequenceNumber _sequenceNumber;
-  SequenceNumber _sequenceNumberTool;
+  uint64_t _nextSequenceNumber = 1;  // for sending, 0 is not valid
+  uint64_t _savedSequenceNumber = 0; // value in the flash, up to which the numbers may be used
   bool _saveRequired = false;
 
+  uint64_t _lastValidToolSequenceNumber = 0;
+  bool _toolSavePending = false;
+  uint32_t _toolLastChange = 0;
+  bool _savedOnce = false; // since the start
+  uint32_t _lastSave = 0;
+
   void writeSequenceNumber(PropertyID id, uint64_t seqNum);
-  void restoreSequenceNumber(PropertyID id, SequenceNumber& number);
+  uint64_t readSequenceNumber(PropertyID id);
   void beginSave();
   void endSave();
 

@@ -539,15 +539,15 @@ const uint8_t* SecureApplicationLayer::securityKey(uint16_t addr, bool isGroupAd
 }
 
 // returns next outgoing sequence number for secure communication
-uint64_t SecureApplicationLayer::nextSequenceNumber(bool toolAccess)
+uint64_t SecureApplicationLayer::nextSequenceNumber()
 {
-    return _secIfObj.sequenceNumber(toolAccess);
+    return _secIfObj.sequenceNumber();
 }
 
 // stores next outgoing sequence number for secure communication
-void SecureApplicationLayer::updateSequenceNumber(bool toolAccess, uint64_t seqNum)
+void SecureApplicationLayer::updateSequenceNumber(uint64_t seqNum)
 {
-    _secIfObj.setSequenceNumber(toolAccess, seqNum);
+    _secIfObj.setSequenceNumber(seqNum);
 }
 
 uint64_t SecureApplicationLayer::lastValidSequenceNumber(bool toolAccess, uint16_t srcAddr)
@@ -556,8 +556,8 @@ uint64_t SecureApplicationLayer::lastValidSequenceNumber(bool toolAccess, uint16
     {
         // TODO: check if we really have to support multiple tools at the same time
         if (srcAddr == _deviceObj.individualAddress())
-            return nextSequenceNumber(true);
-        return _lastValidSequenceNumberTool;
+            return nextSequenceNumber();
+        return _secIfObj.getLastValidToolSequenceNumber();
     }
     else
     {
@@ -571,7 +571,7 @@ void SecureApplicationLayer::updateLastValidSequence(bool toolAccess, uint16_t r
 {
     if (toolAccess)
         // TODO: check if we really have to support multiple tools at the same time
-        _lastValidSequenceNumberTool = seqNo;
+        _secIfObj.setLastValidToolSequenceNumber(seqNo);
     else
     {
         _secIfObj.setLastValidSequenceNumber(remoteAddr, seqNo);
@@ -648,7 +648,7 @@ void SecureApplicationLayer::sendSyncResponse(uint16_t dstAddr, bool dstAddrIsGr
         return;
     }
 
-    uint64_t ourNextSeqNum = nextSequenceNumber(secCtrl.toolAccess);
+    uint64_t ourNextSeqNum = nextSequenceNumber();
 
     uint8_t asdu[12];
     sixBytesFromUInt64(ourNextSeqNum, &asdu[0]);
@@ -755,11 +755,11 @@ void SecureApplicationLayer::receivedSyncResponse(uint16_t remote, const Securit
         updateLastValidSequence(secCtrl.toolAccess, remote, remoteSeq - 1);
     }
 
-    uint64_t next = nextSequenceNumber(secCtrl.toolAccess);
+    uint64_t next = nextSequenceNumber();
     if (localSeq > next)
     {
         // logger.debug("sync.res update local next {} seq -> {}", toolAccess ? "tool access" : "p2p", localSeq);
-        updateSequenceNumber(secCtrl.toolAccess, localSeq);
+        updateSequenceNumber(localSeq);
     }
 
     Addr remoteAddr = _syncReqBroadcastOutgoing ? (Addr)GrpAddr(0) : (Addr)IndAddr(remote);
@@ -1000,8 +1000,8 @@ bool SecureApplicationLayer::decrypt(uint8_t* plainApdu, uint16_t plainApduLengt
         print(" -> (+1) ");
         println(receivedSeqNumber, HEX);
         // Confirmation of our own telegram: more telegrams may have been secured since then, so never go back
-        if (receivedSeqNumber + 1 > nextSequenceNumber(toolAccess))
-            updateSequenceNumber(toolAccess, receivedSeqNumber + 1);
+        if (receivedSeqNumber + 1 > nextSequenceNumber())
+            updateSequenceNumber(receivedSeqNumber + 1);
     }
     else
     {
@@ -1095,7 +1095,7 @@ bool SecureApplicationLayer::secure(uint8_t* buffer, uint16_t service, uint16_t 
 
     pBuf = pushByte(scf, pBuf); // SCF
 
-    uint64_t seqSend = nextSequenceNumber(toolAccess);
+    uint64_t seqSend = nextSequenceNumber();
     if (seqSend == 0)
         println("0 is not a valid sequence number");
 
@@ -1242,8 +1242,8 @@ bool SecureApplicationLayer::createSecureApdu(APDU& plainApdu, APDU& secureApdu,
         print(" seq from ");
         print(srcAddress, HEX);
         print(" -> (+1) ");
-        println(nextSequenceNumber(secCtrl.toolAccess), HEX);
-        updateSequenceNumber(secCtrl.toolAccess, nextSequenceNumber(secCtrl.toolAccess) + 1);
+        println(nextSequenceNumber(), HEX);
+        updateSequenceNumber(nextSequenceNumber() + 1);
 
         println("createSecureApdu: Secure APDU: ");
         secureApdu.frame().apdu().printPDU();

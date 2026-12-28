@@ -107,8 +107,8 @@ class SecureApplicationLayer :  public ApplicationLayer
 
     uint8_t groupObjectSecurity(uint16_t groupObjectIndex);
 
-    uint64_t nextSequenceNumber(bool toolAccess);
-    void updateSequenceNumber(bool toolAccess, uint64_t seqNum);
+    uint64_t nextSequenceNumber();
+    void updateSequenceNumber(uint64_t seqNum);
 
     uint64_t lastValidSequenceNumber(bool toolAcces, uint16_t srcAddr);
     void updateLastValidSequence(bool toolAccess, uint16_t remoteAddr, uint64_t seqNo);
@@ -138,11 +138,8 @@ class SecureApplicationLayer :  public ApplicationLayer
     Map<Addr, uint64_t, 1> _pendingOutgoingSyncRequests; // Store challenges for outgoing sync requests
     Map<Addr, uint64_t, 1> _pendingIncomingSyncRequests; // Store challenges for incoming sync requests
 
-    uint64_t _lastValidSequenceNumberTool = 0;
-    uint64_t _lastValidSequenceNumber = 0;
-    Platform& _platform;
-
     SecurityInterfaceObject& _secIfObj;
     DeviceObject& _deviceObj;
+    Platform& _platform;
     AddressTableObject* _addrTab = nullptr;
 };

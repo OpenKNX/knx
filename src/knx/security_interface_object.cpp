@@ -9,6 +9,11 @@
 #include "callback_property.h"
 #include "function_property.h"
 
+// The saved security mode also tells the meaning of PID_TOOL_LAST_VALID_SEQUENCE_NUMBER. Older versions had a second
+// sequence number for sending there and did not set this flag.
+static constexpr uint8_t kSavedSecurityMode = 0x01;
+static constexpr uint8_t kSavedToolLastValid = 0x02;
+
 // Our FDSK. It is never changed from ETS. This is the permanent default tool key that is restored on every factory reset of the device.
 const uint8_t SecurityInterfaceObject::_fdsk[] = {0xFF, 0xEE, 0xDD, 0xCC, 0xBB, 0xAA, 0x99, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, 0x00};
 
@@ -172,7 +177,7 @@ SecurityInterfaceObject::SecurityInterfaceObject()
         new DataProperty( PID_GO_SECURITY_FLAGS, true, PDT_GENERIC_01, KNX_SECURITY_MAX_GROUP_OBJECTS, ReadLv3 | WriteLv0 ), // written by ETS
         new DataProperty( PID_ROLE_TABLE, true, PDT_GENERIC_01, 1, ReadLv3 | WriteLv0 ), // written by ETS
         new DataProperty( PID_ERROR_CODE, false, PDT_ENUM8, 1, ReadLv3 | WriteLv0, (uint8_t)E_NO_FAULT),
-        new DataProperty( PID_TOOL_SEQUENCE_NUMBER_SENDING, true, PDT_GENERIC_06, 1, ReadLv3 | WriteLv0 ) // Updated by our device accordingly (non-standardized!)
+        new DataProperty( PID_TOOL_LAST_VALID_SEQUENCE_NUMBER, true, PDT_GENERIC_06, 1, ReadLv3 | WriteLv0 ) // Updated by our device accordingly (non-standardized!)
     };
     initializeProperties(sizeof(properties), properties);
 
@@ -195,14 +200,14 @@ SecurityInterfaceObject::SecurityInterfaceObject()
     property(PID_ZONE_KEY_TABLE)->policy(Policy::ToolOnly);
     property(PID_GO_SECURITY_FLAGS)->policy(Policy::ToolOnly);
     property(PID_ROLE_TABLE)->policy(Policy::SecCtrl);                    // 15F/04C (AN193 2.2.4.6)
-    property(PID_TOOL_SEQUENCE_NUMBER_SENDING)->policy(Policy::ToolOnly); // non-standardized, treated like PID_SEQUENCE_NUMBER_SENDING
+    property(PID_TOOL_LAST_VALID_SEQUENCE_NUMBER)->policy(Policy::ToolOnly); // non-standardized, treated like PID_SEQUENCE_NUMBER_SENDING
 }
 
 uint8_t* SecurityInterfaceObject::save(uint8_t* buffer)
 {
     beginSave();
     buffer = pushByte(_state, buffer);
-    buffer = pushByte(_securityModeEnabled, buffer);
+    buffer = pushByte((_securityModeEnabled ? kSavedSecurityMode : 0) | kSavedToolLastValid, buffer);
     buffer = InterfaceObject::save(buffer);
     endSave();
 
@@ -212,40 +217,36 @@ uint8_t* SecurityInterfaceObject::save(uint8_t* buffer)
 void SecurityInterfaceObject::saveTo(SaveSink& sink)
 {
     beginSave();
-    const uint8_t state[] = {(uint8_t)_state, (uint8_t)_securityModeEnabled};
+    const uint8_t state[] = {(uint8_t)_state, (uint8_t)((_securityModeEnabled ? kSavedSecurityMode : 0) | kSavedToolLastValid)};
     sink.write(state, sizeof(state));
     savePropertiesTo(sink);
     endSave();
 }
 
-// The properties contain the next sequence numbers. Only for saving they are set ahead.
+// The property contains the next sequence number. Only for saving it is set ahead.
 void SecurityInterfaceObject::beginSave()
 {
-    _sequenceNumber.saved = _sequenceNumber.next + KNX_SECURITY_SEQUENCE_NUMBER_STEP;
-    _sequenceNumberTool.saved = _sequenceNumberTool.next + KNX_SECURITY_SEQUENCE_NUMBER_STEP;
-    writeSequenceNumber(PID_SEQUENCE_NUMBER_SENDING, _sequenceNumber.saved);
-    writeSequenceNumber(PID_TOOL_SEQUENCE_NUMBER_SENDING, _sequenceNumberTool.saved);
+    _savedSequenceNumber = _nextSequenceNumber + KNX_SECURITY_SEQUENCE_NUMBER_STEP;
+    writeSequenceNumber(PID_SEQUENCE_NUMBER_SENDING, _savedSequenceNumber);
+    writeSequenceNumber(PID_TOOL_LAST_VALID_SEQUENCE_NUMBER, _lastValidToolSequenceNumber);
 }
 
 void SecurityInterfaceObject::endSave()
 {
-    writeSequenceNumber(PID_SEQUENCE_NUMBER_SENDING, _sequenceNumber.next);
-    writeSequenceNumber(PID_TOOL_SEQUENCE_NUMBER_SENDING, _sequenceNumberTool.next);
+    writeSequenceNumber(PID_SEQUENCE_NUMBER_SENDING, _nextSequenceNumber);
     _saveRequired = false;
+    _toolSavePending = false;
+    _savedOnce = true;
+    _lastSave = millis();
 }
 
-void SecurityInterfaceObject::restoreSequenceNumber(PropertyID id, SequenceNumber& number)
+uint64_t SecurityInterfaceObject::readSequenceNumber(PropertyID id)
 {
     uint8_t seqBytes[6] = {0x00};
     if (property(id)->read(1, 1, seqBytes) == 0)
-        return;
+        return 0;
 
-    const uint64_t seqNum = sixBytesToUInt64(seqBytes);
-    if (seqNum == 0)
-        return;
-
-    number.next = seqNum;
-    number.saved = seqNum; // nothing left: the first secure telegram requires a new save
+    return sixBytesToUInt64(seqBytes);
 }
 
 const uint8_t* SecurityInterfaceObject::restore(const uint8_t* buffer)
@@ -254,13 +255,34 @@ const uint8_t* SecurityInterfaceObject::restore(const uint8_t* buffer)
     buffer = popByte(state, buffer);
     _state = (LoadState)state;
 
-    uint8_t securityModeEnabled = 0;
-    buffer = popByte(securityModeEnabled, buffer);
-    _securityModeEnabled = securityModeEnabled;
+    uint8_t savedFlags = 0;
+    buffer = popByte(savedFlags, buffer);
+    _securityModeEnabled = (savedFlags & kSavedSecurityMode) != 0;
 
     buffer = InterfaceObject::restore(buffer);
-    restoreSequenceNumber(PID_SEQUENCE_NUMBER_SENDING, _sequenceNumber);
-    restoreSequenceNumber(PID_TOOL_SEQUENCE_NUMBER_SENDING, _sequenceNumberTool);
+
+    uint64_t sending = readSequenceNumber(PID_SEQUENCE_NUMBER_SENDING);
+    const uint64_t tool = readSequenceNumber(PID_TOOL_LAST_VALID_SEQUENCE_NUMBER);
+    if (savedFlags & kSavedToolLastValid)
+    {
+        _lastValidToolSequenceNumber = tool;
+    }
+    else
+    {
+        // Saved by an older version: this was the sequence number for sending with the tool key.
+        // Continue with the higher one, so that no number is used twice with the same key.
+        if (tool > sending)
+            sending = tool;
+        _lastValidToolSequenceNumber = 0;
+        writeSequenceNumber(PID_TOOL_LAST_VALID_SEQUENCE_NUMBER, 0);
+    }
+
+    if (sending != 0)
+    {
+        _nextSequenceNumber = sending;
+        _savedSequenceNumber = sending; // nothing left: the first secure telegram requires a new save
+        writeSequenceNumber(PID_SEQUENCE_NUMBER_SENDING, sending);
+    }
 
     return buffer;
 }
@@ -447,8 +469,8 @@ void SecurityInterfaceObject::masterReset(EraseCode eraseCode, uint8_t channel)
     clearTable(PID_ROLE_TABLE);
     property(PID_TOOL_KEY)->write(1, 1, _fdsk);
 
-    // The sequence numbers for sending are kept on purpose: the FDSK is the same after every factory reset,
-    // starting again would reuse sequence numbers with the same key.
+    // The sequence number for sending and the last valid one of the tool are kept on purpose: the FDSK is the same after
+    // every factory reset. Starting again would reuse sequence numbers with the same key and accept old telegrams.
 }
 
 void SecurityInterfaceObject::clearTable(PropertyID id)
@@ -563,27 +585,45 @@ uint16_t SecurityInterfaceObject::indAddressIndex(uint16_t indAddr)
     return 0;
 }
 
-uint64_t SecurityInterfaceObject::sequenceNumber(bool toolAccess)
+uint64_t SecurityInterfaceObject::sequenceNumber()
 {
-    return toolAccess ? _sequenceNumberTool.next : _sequenceNumber.next;
+    return _nextSequenceNumber;
 }
 
-void SecurityInterfaceObject::setSequenceNumber(bool toolAccess, uint64_t seqNum)
+void SecurityInterfaceObject::setSequenceNumber(uint64_t seqNum)
 {
     // Save early enough, so that the numbers do not run out until the save is done
     static constexpr uint64_t kSaveMargin = 100;
 
-    SequenceNumber& number = toolAccess ? _sequenceNumberTool : _sequenceNumber;
-    number.next = seqNum;
-    if (seqNum + kSaveMargin >= number.saved)
+    _nextSequenceNumber = seqNum;
+    if (seqNum + kSaveMargin >= _savedSequenceNumber)
         _saveRequired = true;
 
-    writeSequenceNumber(toolAccess ? PID_TOOL_SEQUENCE_NUMBER_SENDING : PID_SEQUENCE_NUMBER_SENDING, seqNum);
+    writeSequenceNumber(PID_SEQUENCE_NUMBER_SENDING, seqNum);
+}
+
+uint64_t SecurityInterfaceObject::getLastValidToolSequenceNumber()
+{
+    return _lastValidToolSequenceNumber;
+}
+
+void SecurityInterfaceObject::setLastValidToolSequenceNumber(uint64_t seqNum)
+{
+    _lastValidToolSequenceNumber = seqNum;
+    writeSequenceNumber(PID_TOOL_LAST_VALID_SEQUENCE_NUMBER, seqNum);
+    _toolSavePending = true;
+    _toolLastChange = millis();
 }
 
 bool SecurityInterfaceObject::saveRequired()
 {
-    return _saveRequired;
+    if (_saveRequired)
+        return true;
+
+    // Not with every telegram of the tool: one save after the tool has finished
+    return _toolSavePending
+        && millis() - _toolLastChange >= KNX_SECURITY_TOOL_SAVE_DELAY
+        && (!_savedOnce || millis() - _lastSave >= KNX_SECURITY_TOOL_SAVE_INTERVAL);
 }
 
 void SecurityInterfaceObject::writeSequenceNumber(PropertyID id, uint64_t seqNum)
