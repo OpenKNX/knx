@@ -999,7 +999,9 @@ bool SecureApplicationLayer::decrypt(uint8_t* plainApdu, uint16_t plainApduLengt
         print(srcAddr, HEX);
         print(" -> (+1) ");
         println(receivedSeqNumber, HEX);
-        updateSequenceNumber(toolAccess, receivedSeqNumber + 1);
+        // Confirmation of our own telegram: more telegrams may have been secured since then, so never go back
+        if (receivedSeqNumber + 1 > nextSequenceNumber(toolAccess))
+            updateSequenceNumber(toolAccess, receivedSeqNumber + 1);
     }
     else
     {
