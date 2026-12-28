@@ -330,6 +330,7 @@ void BauSystemB::processPendingRestart()
     }
 
     // Flush the EEPROM before resetting
+    beforeRestartSave();
     _memory.writeMemory(factoryReset);
     _platform.restart();
 }

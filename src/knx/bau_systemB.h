@@ -118,6 +118,7 @@ class BauSystemB : protected BusAccessUnit
     void nextRestartState();
     void processPendingRestart();
     virtual void doMasterReset(EraseCode eraseCode, uint8_t channel);
+    virtual void beforeRestartSave() {} // called right before the last save, directly followed by the restart
 
     // Access Policies (AN193): returns true if KNX Data Security is enabled (PID_SECURITY_MODE)
     virtual bool securityModeEnabled();

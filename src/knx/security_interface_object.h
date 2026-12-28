@@ -23,7 +23,8 @@ static_assert(KNX_SECURITY_MAX_GROUP_OBJECTS >= 1 && KNX_SECURITY_MAX_GROUP_OBJE
 static_assert(KNX_SECURITY_MAX_GROUP_KEYS >= 1 && KNX_SECURITY_MAX_GROUP_KEYS <= 2047, "the save size of the security object has to fit into 16 bits");
 
 // The sequence numbers for sending must never be reused, also not after a reset or a power failure. To not write to the
-// flash with every telegram, the saved value is ahead by this number of telegrams. After a restart it continues there.
+// flash with every telegram, the saved value is ahead by this number of telegrams. After a power failure it continues
+// there. A restart requested via the bus saves the exact value (see saveExactSequenceNumbers()).
 #ifndef KNX_SECURITY_SEQUENCE_NUMBER_STEP
 #define KNX_SECURITY_SEQUENCE_NUMBER_STEP 1000
 #endif
@@ -59,6 +60,7 @@ public:
   uint64_t sequenceNumber();                          // returns the next sequence number for sending, there is only one for all keys (03_03_07 5.3.1)
   void setSequenceNumber(uint64_t seqNum);
   bool saveRequired();                                // true if the sequence numbers have to be saved now
+  void saveExactSequenceNumbers();                    // the next save is not ahead: only right before a restart, nothing may be sent in between
   uint64_t getLastValidSequenceNumber(uint16_t deviceAddr);
   void setLastValidSequenceNumber(uint16_t deviceAddr, uint64_t seqNum);
   uint64_t getLastValidToolSequenceNumber();          // "Sequence Number for Tool Access"
@@ -76,6 +78,7 @@ private:
   uint64_t _nextSequenceNumber = 1;  // for sending, 0 is not valid
   uint64_t _savedSequenceNumber = 0; // value in the flash, up to which the numbers may be used
   bool _saveRequired = false;
+  bool _saveExact = false;
 
   uint64_t _lastValidToolSequenceNumber = 0;
   bool _toolSavePending = false;

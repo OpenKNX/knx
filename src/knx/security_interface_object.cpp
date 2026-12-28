@@ -223,10 +223,16 @@ void SecurityInterfaceObject::saveTo(SaveSink& sink)
     endSave();
 }
 
+void SecurityInterfaceObject::saveExactSequenceNumbers()
+{
+    _saveExact = true;
+}
+
 // The property contains the next sequence number. Only for saving it is set ahead.
 void SecurityInterfaceObject::beginSave()
 {
-    _savedSequenceNumber = _nextSequenceNumber + KNX_SECURITY_SEQUENCE_NUMBER_STEP;
+    const uint64_t step = _saveExact ? 0 : KNX_SECURITY_SEQUENCE_NUMBER_STEP;
+    _savedSequenceNumber = _nextSequenceNumber + step;
     writeSequenceNumber(PID_SEQUENCE_NUMBER_SENDING, _savedSequenceNumber);
     writeSequenceNumber(PID_TOOL_LAST_VALID_SEQUENCE_NUMBER, _lastValidToolSequenceNumber);
 }
@@ -235,6 +241,7 @@ void SecurityInterfaceObject::endSave()
 {
     writeSequenceNumber(PID_SEQUENCE_NUMBER_SENDING, _nextSequenceNumber);
     _saveRequired = false;
+    _saveExact = false;
     _toolSavePending = false;
     _savedOnce = true;
     _lastSave = millis();

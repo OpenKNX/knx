@@ -175,6 +175,13 @@ void BauSystemBDevice::doMasterReset(EraseCode eraseCode, uint8_t channel)
 #endif
 }
 
+void BauSystemBDevice::beforeRestartSave()
+{
+#ifdef USE_DATASECURE
+    _secIfObj.saveExactSequenceNumbers();
+#endif
+}
+
 bool BauSystemBDevice::securityModeEnabled()
 {
 #ifdef USE_DATASECURE

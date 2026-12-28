@@ -62,6 +62,13 @@ void BauSystemBCoupler::doMasterReset(EraseCode eraseCode, uint8_t channel)
 #endif
 }
 
+void BauSystemBCoupler::beforeRestartSave()
+{
+#ifdef USE_DATASECURE
+    _secIfObj.saveExactSequenceNumbers();
+#endif
+}
+
 bool BauSystemBCoupler::securityModeEnabled()
 {
 #ifdef USE_DATASECURE
