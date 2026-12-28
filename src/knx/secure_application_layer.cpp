@@ -749,7 +749,7 @@ void SecureApplicationLayer::receivedSyncResponse(uint16_t remote, const Securit
     uint64_t localSeq = sixBytesToUInt64(plainApdu + 6);
 
     uint64_t last = lastValidSequenceNumber(secCtrl.toolAccess, remote);
-    if (remoteSeq - 1 > last)
+    if (remoteSeq > last + 1) // remoteSeq could be 0
     {
         // logger.debug("sync.res update {} last valid {} seq -> {}", remote, toolAccess ? "tool access" : "p2p", remoteSeq -1);
         updateLastValidSequence(secCtrl.toolAccess, remote, remoteSeq - 1);
