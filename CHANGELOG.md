@@ -9,6 +9,7 @@
 - Fix: writing to element 0 of a property could reset the individual address to 0.0.0
 - Fix: a routing count (hop count) written by ETS now takes effect
 - Fix: smaller property fixes: extended property description, programming mode, order number, default values
+- `GroupObject` has no virtual destructor anymore. This saves 4 bytes of heap for each group object (12 -> 8 bytes with `SMALL_GROUPOBJECT` on 32 bit platforms)
 
 ## v2.5.0 - 2026-12-22
 

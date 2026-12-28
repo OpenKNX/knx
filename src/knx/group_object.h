@@ -68,9 +68,10 @@ class GroupObject
      */
     GroupObject();
     /**
-     * The destructor.
+     * The destructor. Not virtual on purpose: a virtual method costs 4 bytes of heap for each group object.
+     * Do not derive from this class.
      */
-    virtual ~GroupObject();
+    ~GroupObject();
     // config flags from ETS
     /**
      * Check if the update flag (U) was set. (A-flag in german)
