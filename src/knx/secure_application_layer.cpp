@@ -8,6 +8,7 @@
 #include "bits.h"
 #include "cemi_frame.h"
 #include "device_object.h"
+#include "platform.h"
 #include "secure_application_layer.h"
 #include "security_interface_object.h"
 #include "string.h"
@@ -23,10 +24,11 @@ static constexpr uint8_t kSecureDataPdu = 0;
 static constexpr uint8_t kSecureSyncRequest = 2;
 static constexpr uint8_t kSecureSyncResponse = 3;
 
-SecureApplicationLayer::SecureApplicationLayer(DeviceObject& deviceObj, SecurityInterfaceObject& secIfObj, BusAccessUnit& bau)
+SecureApplicationLayer::SecureApplicationLayer(DeviceObject& deviceObj, SecurityInterfaceObject& secIfObj, BusAccessUnit& bau, Platform& platform)
     : ApplicationLayer(bau),
       _secIfObj(secIfObj),
-      _deviceObj(deviceObj)
+      _deviceObj(deviceObj),
+      _platform(platform)
 {
 }
 
@@ -1252,7 +1254,7 @@ bool SecureApplicationLayer::createSecureApdu(APDU& plainApdu, APDU& secureApdu,
 
 uint64_t SecureApplicationLayer::getRandomNumber()
 {
-    return 0x000102030405; // TODO: generate random number
+    return _platform.randomNumber() & 0xFFFFFFFFFFFF; // 6 octets
 }
 
 void SecureApplicationLayer::loop()

@@ -47,6 +47,10 @@ class Platform
     // unique serial number
     virtual uint32_t uniqueSerialNumber();
 
+    // Random number for KNX Data Secure. The default is only a simple pseudo random number:
+    // overwrite it in the device-platform if there is a hardware random number generator.
+    virtual uint64_t randomNumber();
+
     // basic stuff
     virtual void restart() = 0;
     virtual void fatalError() = 0;

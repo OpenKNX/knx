@@ -12,6 +12,7 @@ class SecurityInterfaceObject;
 class AssociationTableObject;
 class AddressTableObject;
 class BusAccessUnit;
+class Platform;
 /**
  * This is an implementation of the application layer as specified in @cite knx:3/5/1.
  * It provides methods for the BusAccessUnit to do different things and translates this 
@@ -27,7 +28,7 @@ class SecureApplicationLayer :  public ApplicationLayer
      * @param assocTable The AssociationTable is used to translate between asap (i.e. group objects) and group addresses.
      * @param bau methods are called here depending of the content of the APDU
      */
-    SecureApplicationLayer(DeviceObject& deviceObj, SecurityInterfaceObject& secIfObj, BusAccessUnit& bau);
+    SecureApplicationLayer(DeviceObject& deviceObj, SecurityInterfaceObject& secIfObj, BusAccessUnit& bau, Platform& platform);
 
     void groupAddressTable(AddressTableObject& addrTable);
 
@@ -139,6 +140,7 @@ class SecureApplicationLayer :  public ApplicationLayer
 
     uint64_t _lastValidSequenceNumberTool = 0;
     uint64_t _lastValidSequenceNumber = 0;
+    Platform& _platform;
 
     SecurityInterfaceObject& _secIfObj;
     DeviceObject& _deviceObj;

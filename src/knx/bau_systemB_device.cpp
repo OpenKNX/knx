@@ -8,7 +8,7 @@ BauSystemBDevice::BauSystemBDevice(Platform& platform)
       _addrTable(_memory),
       _assocTable(_memory), _groupObjTable(_memory),
 #ifdef USE_DATASECURE
-      _appLayer(_deviceObj, _secIfObj, *this),
+      _appLayer(_deviceObj, _secIfObj, *this, platform),
 #else
       _appLayer(*this),
 #endif

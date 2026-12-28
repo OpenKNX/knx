@@ -26,6 +26,17 @@ void Platform::NonVolatileMemoryType(NvMemoryType type)
     _memoryType = type;
 }
 
+uint64_t Platform::randomNumber()
+{
+    // splitmix64, the time of the calls is mixed into the state
+    static uint64_t state = 0;
+    state += 0x9E3779B97F4A7C15ULL + (((uint64_t)uniqueSerialNumber() << 32) ^ millis());
+    uint64_t z = state;
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+    return z ^ (z >> 31);
+}
+
 void Platform::setupSpi()
 {}
 
