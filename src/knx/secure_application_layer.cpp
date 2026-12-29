@@ -528,12 +528,13 @@ const uint8_t* SecureApplicationLayer::securityKey(uint16_t addr, bool isGroupAd
         if (gaIndex > 0)
             return _secIfObj.groupKey(gaIndex);
     }
-    else
-    {
-        uint16_t iaIndex = _secIfObj.indAddressIndex(addr);
-        if (iaIndex > 0)
-            return _secIfObj.p2pKey(iaIndex);
-    }
+    // P2P is not supported, individual addresses only work with the tool key
+    // else
+    // {
+    //     uint16_t iaIndex = _secIfObj.indAddressIndex(addr);
+    //     if (iaIndex > 0)
+    //         return _secIfObj.p2pKey(iaIndex);
+    // }
 
     return nullptr;
 }
@@ -992,6 +993,14 @@ bool SecureApplicationLayer::decrypt(uint8_t* plainApdu, uint16_t plainApduLengt
     }
 
     // Only S-A_Data gets here, with auth only as well as with auth+conf
+
+    // The plain APDU starts with 6 padding bits in front of the 10 bit APCI, they have to be 0
+    if ((plainApdu[0] & 0xFC) != 0)
+    {
+        println("security failure: padding bits of the plain APDU are not 0");
+        return false;
+    }
+
     if (srcAddr == _deviceObj.individualAddress())
     {
         print("Update our next ");

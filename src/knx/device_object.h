@@ -9,7 +9,11 @@ class DeviceObject: public InterfaceObject
 public:
     // increase this version anytime DeviceObject-API changes 
     // the following value represents the serialized representation of DeviceObject.
+#ifdef USE_DATASECURE
+    const uint16_t apiVersion = 3;
+#else
     const uint16_t apiVersion = 2;
+#endif
     
     DeviceObject();
     uint8_t* save(uint8_t* buffer) override;

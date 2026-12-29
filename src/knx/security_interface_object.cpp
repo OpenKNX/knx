@@ -100,7 +100,8 @@ SecurityInterfaceObject::SecurityInterfaceObject()
                 resultData[0] = ReturnCodes::GenericError;
                 resultLength = 1;
             }),
-        new DataProperty( PID_P2P_KEY_TABLE, true, PDT_GENERIC_20, 1, ReadLv3 | WriteLv0 ), // written by ETS
+        // P2P is not supported
+        // new DataProperty( PID_P2P_KEY_TABLE, true, PDT_GENERIC_20, 1, ReadLv3 | WriteLv0 ), // written by ETS
         new DataProperty( PID_GRP_KEY_TABLE, true, PDT_GENERIC_18, KNX_SECURITY_MAX_GROUP_KEYS, ReadLv3 | WriteLv0 ), // written by ETS
         new DataProperty( PID_SECURITY_INDIVIDUAL_ADDRESS_TABLE, true, PDT_GENERIC_08, 32, ReadLv3 | WriteLv0 ), // written by ETS
         new FunctionProperty<SecurityInterfaceObject>(this, PID_SECURITY_FAILURES_LOG,
@@ -175,7 +176,7 @@ SecurityInterfaceObject::SecurityInterfaceObject()
         new DataProperty( PID_SEQUENCE_NUMBER_SENDING, true, PDT_GENERIC_06, 1, ReadLv3 | WriteLv0 ), // Updated by our device accordingly
         new DataProperty( PID_ZONE_KEY_TABLE, true, PDT_GENERIC_19, 1, ReadLv3 | WriteLv0 ), // written by ETS
         new DataProperty( PID_GO_SECURITY_FLAGS, true, PDT_GENERIC_01, KNX_SECURITY_MAX_GROUP_OBJECTS, ReadLv3 | WriteLv0 ), // written by ETS
-        new DataProperty( PID_ROLE_TABLE, true, PDT_GENERIC_01, 1, ReadLv3 | WriteLv0 ), // written by ETS
+        // new DataProperty( PID_ROLE_TABLE, true, PDT_GENERIC_01, 1, ReadLv3 | WriteLv0 ), // written by ETS
         new DataProperty( PID_ERROR_CODE, false, PDT_ENUM8, 1, ReadLv3 | WriteLv0, (uint8_t)E_NO_FAULT),
         new DataProperty( PID_TOOL_LAST_VALID_SEQUENCE_NUMBER, true, PDT_GENERIC_06, 1, ReadLv3 | WriteLv0 ) // Updated by our device accordingly (non-standardized!)
     };
@@ -189,7 +190,7 @@ SecurityInterfaceObject::SecurityInterfaceObject()
     // All other properties keep the default policy 3FF/0CC.
     property(PID_LOAD_STATE_CONTROL)->policy(Policy::SecCtrl);
     property(PID_SECURITY_MODE)->policy(Policy::SecCtrl);
-    property(PID_P2P_KEY_TABLE)->policy(Policy::ToolOnly);
+    // property(PID_P2P_KEY_TABLE)->policy(Policy::ToolOnly);
     property(PID_GRP_KEY_TABLE)->policy(Policy::ToolOnly);
     property(PID_SECURITY_INDIVIDUAL_ADDRESS_TABLE)->policy(Policy::ToolOnly);
     property(PID_SECURITY_FAILURES_LOG)->policy(Policy::Log);
@@ -199,7 +200,7 @@ SecurityInterfaceObject::SecurityInterfaceObject()
     property(PID_SEQUENCE_NUMBER_SENDING)->policy(Policy::ToolOnly);
     property(PID_ZONE_KEY_TABLE)->policy(Policy::ToolOnly);
     property(PID_GO_SECURITY_FLAGS)->policy(Policy::ToolOnly);
-    property(PID_ROLE_TABLE)->policy(Policy::SecCtrl);                    // 15F/04C (AN193 2.2.4.6)
+    // property(PID_ROLE_TABLE)->policy(Policy::SecCtrl);                    // 15F/04C (AN193 2.2.4.6)
     property(PID_TOOL_LAST_VALID_SEQUENCE_NUMBER)->policy(Policy::ToolOnly); // non-standardized, treated like PID_SEQUENCE_NUMBER_SENDING
 }
 
@@ -468,12 +469,12 @@ void SecurityInterfaceObject::masterReset(EraseCode eraseCode, uint8_t channel)
     setSecurityMode(false);
     loadState(LS_UNLOADED);
 
-    clearTable(PID_P2P_KEY_TABLE);
+    // clearTable(PID_P2P_KEY_TABLE);
     clearTable(PID_GRP_KEY_TABLE);
     clearTable(PID_SECURITY_INDIVIDUAL_ADDRESS_TABLE);
     clearTable(PID_ZONE_KEY_TABLE);
     clearTable(PID_GO_SECURITY_FLAGS);
-    clearTable(PID_ROLE_TABLE);
+    // clearTable(PID_ROLE_TABLE);
     property(PID_TOOL_KEY)->write(1, 1, _fdsk);
 
     // The sequence number for sending and the last valid one of the tool are kept on purpose: the FDSK is the same after
@@ -502,37 +503,38 @@ const uint8_t* SecurityInterfaceObject::toolKey()
     return toolKey;
 }
 
-const uint8_t* SecurityInterfaceObject::p2pKey(uint16_t addressIndex)
-{
-    if (!isLoaded())
-        return nullptr;
-
-    // Get number of entries for this property
-    uint16_t numElements = getNumberOfElements(PID_P2P_KEY_TABLE);
-
-    if (numElements > 0)
-    {
-        uint8_t elementSize = propertySize(PID_P2P_KEY_TABLE);
-
-        // Search for address index
-        uint8_t entry[elementSize]; // 2 bytes index + keysize (16 bytes) + 2 bytes(roles) = 20 bytes
-        for (int i = 1; i <= numElements; i++)
-        {
-            property(PID_P2P_KEY_TABLE)->read(i, 1, entry);
-            uint16_t index = (entry[0] << 8) | entry[1];
-            if (index > addressIndex)
-            {
-                return nullptr;
-            }
-            if (index == addressIndex)
-            {
-                return propertyData(PID_P2P_KEY_TABLE, i) + sizeof(index);
-            }
-        }
-    }
-
-    return nullptr;
-}
+// P2P is not supported
+// const uint8_t* SecurityInterfaceObject::p2pKey(uint16_t addressIndex)
+// {
+//     if (!isLoaded())
+//         return nullptr;
+//
+//     // Get number of entries for this property
+//     uint16_t numElements = getNumberOfElements(PID_P2P_KEY_TABLE);
+//
+//     if (numElements > 0)
+//     {
+//         uint8_t elementSize = propertySize(PID_P2P_KEY_TABLE);
+//
+//         // Search for address index
+//         uint8_t entry[elementSize]; // 2 bytes index + keysize (16 bytes) + 2 bytes(roles) = 20 bytes
+//         for (int i = 1; i <= numElements; i++)
+//         {
+//             property(PID_P2P_KEY_TABLE)->read(i, 1, entry);
+//             uint16_t index = (entry[0] << 8) | entry[1];
+//             if (index > addressIndex)
+//             {
+//                 return nullptr;
+//             }
+//             if (index == addressIndex)
+//             {
+//                 return propertyData(PID_P2P_KEY_TABLE, i) + sizeof(index);
+//             }
+//         }
+//     }
+//
+//     return nullptr;
+// }
 
 const uint8_t* SecurityInterfaceObject::groupKey(uint16_t addressIndex)
 {
