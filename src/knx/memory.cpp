@@ -143,42 +143,61 @@ void Memory::readMemory()
     println("restored TableObjects");
 }
 
-void Memory::writeMemory()
+// Writes to the non volatile memory, one piece after the other
+class MemorySink : public SaveSink
 {
-    // first get the necessary size of the writeBuffer
-    uint16_t writeBufferSize = _metadataSize;
-    for (int i = 0; i < _saveCount; i++)
-        writeBufferSize = MAX(writeBufferSize, _saveRestores[i]->saveSize());
+  public:
+    MemorySink(Platform& platform) : _platform(platform) {}
 
-    for (int i = 0; i < _tableObjCount; i++)
-        writeBufferSize = MAX(writeBufferSize, _tableObjects[i]->saveSize() + 2 /*for memory pos*/);
-    
-    uint8_t buffer[writeBufferSize];
-    uint32_t flashPos = 0;
-    uint8_t* bufferPos = buffer;
+    void write(const uint8_t* data, size_t size) override
+    {
+        if (size > 0)
+            _flashPos = _platform.writeNonVolatileMemory(_flashPos, const_cast<uint8_t*>(data), size);
+    }
 
-    bufferPos = pushWord(_deviceObject.apiVersion, bufferPos);
-    bufferPos = pushWord(_deviceObject.manufacturerId(), bufferPos);
-    bufferPos = pushByteArray(_deviceObject.hardwareType(), LEN_HARDWARE_TYPE, bufferPos);
-    bufferPos = pushWord(_deviceObject.version(), bufferPos);
+    void eraseUntil(uint32_t end)
+    {
+        uint8_t erased[64];
+        memset(erased, 0xFF, sizeof(erased));
+        while (_flashPos < end)
+        {
+            const uint32_t remaining = end - _flashPos;
+            write(erased, remaining < sizeof(erased) ? remaining : sizeof(erased));
+        }
+    }
 
-    flashPos = _platform.writeNonVolatileMemory(flashPos, buffer, bufferPos - buffer);
+  private:
+    Platform& _platform;
+    uint32_t _flashPos = 0;
+};
+
+void Memory::writeMemory(bool eraseUnused)
+{
+    // No buffer for a whole object here: the security object has several KB, that neither fits on the stack
+    // (4 KB per core on RP2040) nor is it certain to be available as one block of heap (ESP32).
+    MemorySink sink(_platform);
+
+    uint8_t header[6 + LEN_HARDWARE_TYPE];
+    uint8_t* headerPos = header;
+    headerPos = pushWord(_deviceObject.apiVersion, headerPos);
+    headerPos = pushWord(_deviceObject.manufacturerId(), headerPos);
+    headerPos = pushByteArray(_deviceObject.hardwareType(), LEN_HARDWARE_TYPE, headerPos);
+    headerPos = pushWord(_deviceObject.version(), headerPos);
+    sink.write(header, headerPos - header);
 
     print("save saveRestores ");
     println(_saveCount);
     for (int i = 0; i < _saveCount; i++)
-    {
-        bufferPos = _saveRestores[i]->save(buffer);
-        flashPos = _platform.writeNonVolatileMemory(flashPos, buffer, bufferPos - buffer);
-    }
+        _saveRestores[i]->saveTo(sink);
 
     print("save tableobjs ");
     println(_tableObjCount);
     for (int i = 0; i < _tableObjCount; i++)
     {
-        bufferPos = _tableObjects[i]->save(buffer);
+        _tableObjects[i]->saveTo(sink);
 
         //save to size of the memoryblock for tableobject too, so that we can rebuild the usedList and freeList
+        uint16_t blockSize = 0;
         if (_tableObjects[i]->_data != nullptr)
         {
             MemoryBlock* block = findBlockInList(_usedList, _tableObjects[i]->_data);
@@ -187,14 +206,19 @@ void Memory::writeMemory()
                 println("_data of TableObject not in _usedList");
                 _platform.fatalError();
             }
-            bufferPos = pushWord(block->size, bufferPos);
+            blockSize = block->size;
         }
-        else
-            bufferPos = pushWord(0, bufferPos);
 
-        flashPos = _platform.writeNonVolatileMemory(flashPos, buffer, bufferPos - buffer);
+        uint8_t blockSizeData[sizeof(blockSize)];
+        pushWord(blockSize, blockSizeData);
+        sink.write(blockSizeData, sizeof(blockSizeData));
     }
-    
+
+    // The saved objects have a variable size: after a factory reset they are a lot shorter and the old keys would remain
+    // behind them. Without any table in use the memory of the tables can be erased too.
+    if (eraseUnused)
+        sink.eraseUntil(_usedList == nullptr ? _platform.getNonVolatileMemorySize() : _metadataSize);
+
     _platform.commitNonVolatileMemory();
 }
 
@@ -435,9 +459,10 @@ void Memory::addToFreeList(MemoryBlock* block)
     // now check block and block->next
     if ((block->address + block->size) == block->next->address)
     {
-        block->size += block->next->size;
-        block->next = block->next->next;
-        delete block->next;
+        MemoryBlock* merged = block->next;
+        block->size += merged->size;
+        block->next = merged->next;
+        delete merged;
     }
 }
 

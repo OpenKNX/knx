@@ -56,6 +56,17 @@ uint16_t ApplicationProgramObject::saveSize()
     return TableObject::saveSize() + 5; // sizeof(programVersion)
 }
 
+void ApplicationProgramObject::masterReset(EraseCode eraseCode, uint8_t channel)
+{
+    TableObject::masterReset(eraseCode, channel);
+
+    if (!isFactoryReset(eraseCode))
+        return;
+
+    const uint8_t programVersion[5] = {0};
+    property(PID_PROG_VERSION)->write(programVersion);
+}
+
 uint8_t * ApplicationProgramObject::data(uint32_t addr)
 {
     return TableObject::data() + addr;

@@ -230,6 +230,7 @@ struct SecurityControl
 {
     bool toolAccess;
     DataSecurity dataSecurity;
+    bool systemBroadcast; // SBC flag of the SCF, a response has to use the same value as the request
 };
 
 enum RestartType
@@ -249,6 +250,11 @@ enum EraseCode
     ResetLinks = 0x06,
     FactoryResetWithoutIA = 0x07
 };
+
+inline bool isFactoryReset(EraseCode eraseCode)
+{
+    return eraseCode == FactoryReset || eraseCode == FactoryResetWithoutIA;
+}
 
 enum DptMedium
 {

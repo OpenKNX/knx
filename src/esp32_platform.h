@@ -19,6 +19,7 @@ public:
 
     // unique serial number
     uint32_t uniqueSerialNumber() override;
+    uint64_t randomNumber() override;
 
     // basic stuff
     void restart();

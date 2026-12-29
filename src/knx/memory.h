@@ -41,7 +41,7 @@ class Memory
     Memory(Platform& platform, DeviceObject& deviceObject);
     virtual ~Memory();
     void readMemory();
-    void writeMemory();
+    void writeMemory(bool eraseUnused = false); // eraseUnused: no old data remains behind the saved objects
     void saveMemory();
     void addSaveRestore(SaveRestore* obj);
     void addSaveRestore(TableObject* obj);

@@ -90,6 +90,19 @@ void GroupObjectTableObject::beforeStateChange(LoadState& newState)
     }
 }
 
+// Size of a value in the common block. Larger values are aligned, as they were with separate blocks.
+static size_t commonValueSize(size_t dataLength, size_t sizeInMemory)
+{
+    // sizeInMemory() is 0 for objects with 2 to 7 bits, but they use one byte
+    const size_t size = dataLength > sizeInMemory ? dataLength : sizeInMemory;
+    return size > 1 ? (size + 3) & ~(size_t)3 : 1;
+}
+
+bool GroupObjectTableObject::isCommonValue(const uint8_t* data) const
+{
+    return _values != nullptr && data >= _values && data < _values + _valuesSize;
+}
+
 bool GroupObjectTableObject::initGroupObjects()
 {
     if (!_tableData)
@@ -102,17 +115,38 @@ bool GroupObjectTableObject::initGroupObjects()
     _groupObjects = new GroupObject[goCount];
     _groupObjectCount = goCount;
 
+    GroupObject::_table = this;
+
+    // the values with 4 byte alignment first, then the single bytes
+    size_t alignedSize = 0;
+    size_t byteCount = 0;
     for (uint16_t asap = 1; asap <= goCount; asap++)
     {
         GroupObject& go = _groupObjects[asap - 1];
         go._asap = asap;
-        go._table = this;
-    
         go._dataLength = go.goSize();
-        size_t sizeInMemory = go.sizeInMemory();
-        go._data = new uint8_t[sizeInMemory];
-        memset(go._data, 0, sizeInMemory);
-        
+
+        const size_t size = commonValueSize(go._dataLength, go.sizeInMemory());
+        if (size > 1)
+            alignedSize += size;
+        else
+            byteCount++;
+    }
+
+    _valuesSize = alignedSize + byteCount;
+    _values = new uint8_t[_valuesSize];
+    memset(_values, 0, _valuesSize);
+
+    uint8_t* nextAligned = _values;
+    uint8_t* nextByte = _values + alignedSize;
+    for (uint16_t asap = 1; asap <= goCount; asap++)
+    {
+        GroupObject& go = _groupObjects[asap - 1];
+        const size_t size = commonValueSize(go._dataLength, go.sizeInMemory());
+        uint8_t*& next = size > 1 ? nextAligned : nextByte;
+        go._data = next;
+        next += size;
+
         if (go.valueReadOnInit())
             go.requestObjectRead();
     }
@@ -125,6 +159,11 @@ void GroupObjectTableObject::freeGroupObjects()
     if (_groupObjects)
         delete[] _groupObjects;
     
+    // after the group objects: they check whether their value belongs to this block
+    delete[] _values;
+
+    _values = 0;
+    _valuesSize = 0;
     _groupObjectCount = 0;
     _groupObjects = 0;
 }

@@ -8,7 +8,7 @@
 #include "bits.h"
 #include <stdio.h>
 
-const SecurityControl ApplicationLayer::noSecurity {.toolAccess=false, .dataSecurity=DataSecurity::None};
+const SecurityControl ApplicationLayer::noSecurity {.toolAccess=false, .dataSecurity=DataSecurity::None, .systemBroadcast=false};
 
 ApplicationLayer::ApplicationLayer(BusAccessUnit& bau) : _bau(bau)
 {
@@ -511,7 +511,7 @@ void ApplicationLayer::restartRequest(AckType ack, Priority priority, HopCountTy
     individualSend(ack, hopType, priority, _connectedTsap, apdu, secCtrl);
 }
 
-void ApplicationLayer::restartResponse(AckType ack, Priority priority, HopCountType hopType, const SecurityControl& secCtrl, uint8_t errorCode, uint16_t processTime)
+void ApplicationLayer::restartResponse(AckType ack, Priority priority, HopCountType hopType, uint16_t asap, const SecurityControl& secCtrl, uint8_t errorCode, uint16_t processTime)
 {
     CemiFrame frame(4);
     APDU& apdu = frame.apdu();
@@ -522,7 +522,7 @@ void ApplicationLayer::restartResponse(AckType ack, Priority priority, HopCountT
     data[2] = processTime >> 8;
     data[3] = processTime & 0xFF;
 
-    individualSend(ack, hopType, priority, _connectedTsap, apdu, secCtrl);
+    individualSend(ack, hopType, priority, asap, apdu, secCtrl);
 }
 
 //TODO: ApplicationLayer::systemNetworkParameterReadRequest()
@@ -543,7 +543,7 @@ void ApplicationLayer::systemNetworkParameterReadResponse(Priority priority, Hop
 
     //apdu.printPDU();
 
-    dataSystemBroadcastRequest(AckDontCare, hopType, SystemPriority, apdu, secCtrl);
+    dataSystemBroadcastRequest(AckDontCare, hopType, priority, apdu, secCtrl);
 }
 
 //TODO: ApplicationLayer::domainAddressSerialNumberWriteRequest()
@@ -562,7 +562,7 @@ void ApplicationLayer::domainAddressSerialNumberReadResponse(Priority priority, 
 
     //apdu.printPDU();
 
-    dataSystemBroadcastRequest(AckDontCare, hopType, SystemPriority, apdu, secCtrl);
+    dataSystemBroadcastRequest(AckDontCare, hopType, priority, apdu, secCtrl);
 }
 
 //TODO: ApplicationLayer::IndividualAddressSerialNumberWriteRequest()
@@ -581,7 +581,7 @@ void ApplicationLayer::IndividualAddressSerialNumberReadResponse(Priority priori
 
     //apdu.printPDU();
 
-    dataBroadcastRequest(AckDontCare, hopType, SystemPriority, apdu, secCtrl);
+    dataBroadcastRequest(AckDontCare, hopType, priority, apdu, secCtrl);
 }
 
 void ApplicationLayer::propertyValueReadRequest(AckType ack, Priority priority, HopCountType hopType, uint16_t asap, const SecurityControl& secCtrl,
@@ -1423,12 +1423,12 @@ void ApplicationLayer::dataGroupRequest(AckType ack, HopCountType hopType, Prior
 void ApplicationLayer::dataBroadcastRequest(AckType ack, HopCountType hopType, Priority priority, APDU& apdu, const SecurityControl &secCtrl)
 {
     (void)secCtrl; // We do not need security related information in the plain application layer
-    _transportLayer->dataBroadcastRequest(ack, hopType, SystemPriority, apdu);
+    _transportLayer->dataBroadcastRequest(ack, hopType, priority, apdu);
 }
 void ApplicationLayer::dataSystemBroadcastRequest(AckType ack, HopCountType hopType, Priority priority, APDU& apdu, const SecurityControl& secCtrl)
 {
     (void)secCtrl; // We do not need security related information in the plain application layer
-    _transportLayer->dataSystemBroadcastRequest(ack, hopType, SystemPriority, apdu);
+    _transportLayer->dataSystemBroadcastRequest(ack, hopType, priority, apdu);
 }
 void ApplicationLayer::dataIndividualRequest(AckType ack, HopCountType hopType, Priority priority, uint16_t destination, APDU& apdu, const SecurityControl& secCtrl)
 {

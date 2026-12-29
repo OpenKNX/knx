@@ -1,18 +1,18 @@
 #include "bau_systemB_device.h"
 #include "bits.h"
-#include <string.h>
 #include <stdio.h>
+#include <string.h>
 
-BauSystemBDevice::BauSystemBDevice(Platform& platform) :
-    BauSystemB(platform),
-    _addrTable(_memory),
-    _assocTable(_memory), _groupObjTable(_memory),
+BauSystemBDevice::BauSystemBDevice(Platform& platform)
+    : BauSystemB(platform),
+      _addrTable(_memory),
+      _assocTable(_memory), _groupObjTable(_memory),
 #ifdef USE_DATASECURE
-    _appLayer(_deviceObj, _secIfObj, *this),
+      _appLayer(_deviceObj, _secIfObj, *this, platform),
 #else
-    _appLayer(*this),
+      _appLayer(*this),
 #endif
-    _transLayer(_appLayer), _netLayer(_deviceObj, _transLayer)
+      _transLayer(_appLayer), _netLayer(_deviceObj, _transLayer)
 {
     _appLayer.transportLayer(_transLayer);
     _appLayer.associationTableObject(_assocTable);
@@ -48,15 +48,17 @@ void BauSystemBDevice::loop()
     nextRestartState();
 #ifdef USE_DATASECURE
     _appLayer.loop();
+    if (_secIfObj.saveRequired())
+        _memory.writeMemory();
 #endif
     _memory.loop();
 }
 
 void BauSystemBDevice::sendNextGroupTelegram()
 {
-    if(!configured())
+    if (!configured())
         return;
-    
+
     static uint16_t startIdx = 1;
 
     GroupObjectTableObject& table = _groupObjTable;
@@ -70,7 +72,7 @@ void BauSystemBDevice::sendNextGroupTelegram()
         if (flag != ReadRequest && flag != WriteRequest)
             continue;
 
-        if (flag == WriteRequest) 
+        if (flag == WriteRequest)
         {
 #ifdef SMALL_GROUPOBJECT
             GroupObject::processClassCallback(go);
@@ -88,6 +90,7 @@ void BauSystemBDevice::sendNextGroupTelegram()
 
         SecurityControl goSecurity;
         goSecurity.toolAccess = false; // Secured group communication never uses the toolkey. ETS knows all keys, also the group keys.
+        goSecurity.systemBroadcast = false;
 
 #ifdef USE_DATASECURE
         // Get security flags from Security Interface Object for this group object
@@ -100,7 +103,7 @@ void BauSystemBDevice::sendNextGroupTelegram()
         {
             uint8_t* data = go.valueRef();
             _appLayer.groupValueWriteRequest(AckRequested, asap, go.priority(), NetworkLayerParameter, goSecurity, data,
-                go.sizeInTelegram());
+                                             go.sizeInTelegram());
         }
         else if (flag == ReadRequest)
         {
@@ -116,7 +119,7 @@ void BauSystemBDevice::sendNextGroupTelegram()
     startIdx = 1;
 }
 
-void BauSystemBDevice::updateGroupObject(GroupObject & go, uint8_t * data, uint8_t length)
+void BauSystemBDevice::updateGroupObject(GroupObject& go, uint8_t* data, uint8_t length)
 {
     uint8_t* goData = go.valueRef();
     if (length != go.valueSize())
@@ -147,17 +150,15 @@ void BauSystemBDevice::updateGroupObject(GroupObject & go, uint8_t * data, uint8
 bool BauSystemBDevice::configured()
 {
     // _configured is set to true initially, if the device was configured with ETS it will be set to true after restart
-    
+
     if (!_configured)
         return false;
-    
-    _configured = _groupObjTable.loadState() == LS_LOADED
-        && _addrTable.loadState() == LS_LOADED
-        && _assocTable.loadState() == LS_LOADED
-        && _appProgram.loadState() == LS_LOADED;
+
+    _configured = _groupObjTable.loadState() == LS_LOADED && _addrTable.loadState() == LS_LOADED && _assocTable.loadState() == LS_LOADED && _appProgram.loadState() == LS_LOADED;
 
 #ifdef USE_DATASECURE
-    _configured &= _secIfObj.loadState() == LS_LOADED;
+    if (_secIfObj.isSecurityModeEnabled())
+        _configured &= _secIfObj.loadState() == LS_LOADED;
 #endif
 
     return _configured;
@@ -175,7 +176,23 @@ void BauSystemBDevice::doMasterReset(EraseCode eraseCode, uint8_t channel)
 #endif
 }
 
-void BauSystemBDevice::groupValueWriteLocalConfirm(AckType ack, uint16_t asap, Priority priority, HopCountType hopType, const SecurityControl &secCtrl, uint8_t * data, uint8_t dataLength, bool status)
+void BauSystemBDevice::beforeRestartSave()
+{
+#ifdef USE_DATASECURE
+    _secIfObj.saveExactSequenceNumbers();
+#endif
+}
+
+bool BauSystemBDevice::securityModeEnabled()
+{
+#ifdef USE_DATASECURE
+    return _secIfObj.isSecurityModeEnabled();
+#else
+    return false;
+#endif
+}
+
+void BauSystemBDevice::groupValueWriteLocalConfirm(AckType ack, uint16_t asap, Priority priority, HopCountType hopType, const SecurityControl& secCtrl, uint8_t* data, uint8_t dataLength, bool status)
 {
     GroupObject& go = _groupObjTable.get(asap);
     if (status)
@@ -184,7 +201,7 @@ void BauSystemBDevice::groupValueWriteLocalConfirm(AckType ack, uint16_t asap, P
         go.commFlag(Error);
 }
 
-void BauSystemBDevice::groupValueReadLocalConfirm(AckType ack, uint16_t asap, Priority priority, HopCountType hopType, const SecurityControl &secCtrl, bool status)
+void BauSystemBDevice::groupValueReadLocalConfirm(AckType ack, uint16_t asap, Priority priority, HopCountType hopType, const SecurityControl& secCtrl, bool status)
 {
     GroupObject& go = _groupObjTable.get(asap);
     if (status)
@@ -193,12 +210,15 @@ void BauSystemBDevice::groupValueReadLocalConfirm(AckType ack, uint16_t asap, Pr
         go.commFlag(Error);
 }
 
-void BauSystemBDevice::groupValueReadIndication(uint16_t asap, Priority priority, HopCountType hopType, const SecurityControl &secCtrl)
+void BauSystemBDevice::groupValueReadIndication(uint16_t asap, Priority priority, HopCountType hopType, const SecurityControl& secCtrl)
 {
+    if (asap == 0 || asap > _groupObjTable.entryCount()) return;
+
 #ifdef USE_DATASECURE
     DataSecurity requiredGoSecurity;
 
-    // Get security flags from Security Interface Object for this group object
+    // Below the bounds check, on purpose: getGroupObjectSecurity() reads PID_GO_SECURITY_FLAGS into a buffer
+    // sized by its element size (1). At index 0 a property read answers with the element count (2 octets).
     requiredGoSecurity = _secIfObj.getGroupObjectSecurity(asap);
 
     if (secCtrl.dataSecurity != requiredGoSecurity)
@@ -212,14 +232,26 @@ void BauSystemBDevice::groupValueReadIndication(uint16_t asap, Priority priority
 
     if (!go.communicationEnable() || !go.readEnable())
         return;
-    
+
     uint8_t* data = go.valueRef();
     _appLayer.groupValueReadResponse(AckRequested, asap, priority, hopType, secCtrl, data, go.sizeInTelegram());
 }
 
-void BauSystemBDevice::groupValueReadAppLayerConfirm(uint16_t asap, Priority priority, HopCountType hopType, const SecurityControl &secCtrl, uint8_t* data,
-    uint8_t dataLength)
+void BauSystemBDevice::groupValueReadAppLayerConfirm(uint16_t asap, Priority priority, HopCountType hopType, const SecurityControl& secCtrl, uint8_t* data,
+                                                     uint8_t dataLength)
 {
+    if (asap == 0 || asap > _groupObjTable.entryCount()) return;
+
+#ifdef USE_DATASECURE
+    // A received A_GroupValue_Response updates the object exactly as a write does, so it has to meet the
+    // same security requirement. Otherwise an unsecured response reaches a secured group object.
+    if (secCtrl.dataSecurity != _secIfObj.getGroupObjectSecurity(asap))
+    {
+        println("GroupValueResponse: access denied due to wrong security flags");
+        return;
+    }
+#endif
+
     GroupObject& go = _groupObjTable.get(asap);
 
     if (!go.communicationEnable() || !go.responseUpdateEnable())
@@ -228,12 +260,14 @@ void BauSystemBDevice::groupValueReadAppLayerConfirm(uint16_t asap, Priority pri
     updateGroupObject(go, data, dataLength);
 }
 
-void BauSystemBDevice::groupValueWriteIndication(uint16_t asap, Priority priority, HopCountType hopType, const SecurityControl &secCtrl, uint8_t * data, uint8_t dataLength)
+void BauSystemBDevice::groupValueWriteIndication(uint16_t asap, Priority priority, HopCountType hopType, const SecurityControl& secCtrl, uint8_t* data, uint8_t dataLength)
 {
+    if (asap == 0 || asap > _groupObjTable.entryCount()) return;
+
 #ifdef USE_DATASECURE
     DataSecurity requiredGoSecurity;
 
-    // Get security flags from Security Interface Object for this group object
+    // Below the bounds check, on purpose (see groupValueReadIndication)
     requiredGoSecurity = _secIfObj.getGroupObjectSecurity(asap);
 
     if (secCtrl.dataSecurity != requiredGoSecurity)

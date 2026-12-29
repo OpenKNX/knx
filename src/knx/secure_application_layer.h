@@ -12,6 +12,7 @@ class SecurityInterfaceObject;
 class AssociationTableObject;
 class AddressTableObject;
 class BusAccessUnit;
+class Platform;
 /**
  * This is an implementation of the application layer as specified in @cite knx:3/5/1.
  * It provides methods for the BusAccessUnit to do different things and translates this 
@@ -27,7 +28,7 @@ class SecureApplicationLayer :  public ApplicationLayer
      * @param assocTable The AssociationTable is used to translate between asap (i.e. group objects) and group addresses.
      * @param bau methods are called here depending of the content of the APDU
      */
-    SecureApplicationLayer(DeviceObject& deviceObj, SecurityInterfaceObject& secIfObj, BusAccessUnit& bau);
+    SecureApplicationLayer(DeviceObject& deviceObj, SecurityInterfaceObject& secIfObj, BusAccessUnit& bau, Platform& platform);
 
     void groupAddressTable(AddressTableObject& addrTable);
 
@@ -93,7 +94,7 @@ class SecureApplicationLayer :  public ApplicationLayer
         IndAddr(uint8_t addr) : Addr{addr} { addrType = AddrType::individual; }
     };
 
-    uint32_t calcAuthOnlyMac(uint8_t* apdu, uint8_t apduLength, const uint8_t *key, uint8_t* iv, uint8_t* ctr0);
+    uint32_t calcAuthOnlyMac(uint8_t scf, uint8_t* apdu, uint8_t apduLength, const uint8_t *key, uint8_t* iv, uint8_t* ctr0);
     uint32_t calcConfAuthMac(uint8_t* associatedData, uint16_t associatedDataLength, uint8_t* apdu, uint8_t apduLength, const uint8_t* key, uint8_t* iv);
 
     void block0(uint8_t* buffer, uint8_t* seqNum, uint16_t indSrcAddr, uint16_t dstAddr, bool dstAddrIsGroupAddr, uint8_t extFrameFormat, uint8_t tpci, uint8_t apci, uint8_t payloadLength);
@@ -106,8 +107,8 @@ class SecureApplicationLayer :  public ApplicationLayer
 
     uint8_t groupObjectSecurity(uint16_t groupObjectIndex);
 
-    uint64_t nextSequenceNumber(bool toolAccess);
-    void updateSequenceNumber(bool toolAccess, uint64_t seqNum);
+    uint64_t nextSequenceNumber();
+    void updateSequenceNumber(uint64_t seqNum);
 
     uint64_t lastValidSequenceNumber(bool toolAcces, uint16_t srcAddr);
     void updateLastValidSequence(bool toolAccess, uint16_t remoteAddr, uint64_t seqNo);
@@ -117,11 +118,11 @@ class SecureApplicationLayer :  public ApplicationLayer
     bool isSyncService(APDU& secureAsdu);
 
     void sendSyncRequest(uint16_t dstAddr, bool dstAddrIsGroupAddr, const SecurityControl &secCtrl, bool systemBcast);
-    void sendSyncResponse(uint16_t dstAddr, bool dstAddrIsGroupAddr, const SecurityControl &secCtrl, uint64_t remoteNextSeqNum, bool systemBcast);
-    void receivedSyncRequest(uint16_t srcAddr, uint16_t dstAddr, bool dstAddrIsGroupAddr, const SecurityControl &secCtrl, uint8_t* seq, uint64_t challenge, bool systemBcast);
+    void sendSyncResponse(uint16_t dstAddr, bool dstAddrIsGroupAddr, const SecurityControl &secCtrl, uint64_t remoteNextSeqNum, bool systemBcast, Priority priority);
+    void receivedSyncRequest(uint16_t srcAddr, uint16_t dstAddr, bool dstAddrIsGroupAddr, const SecurityControl &secCtrl, uint8_t* seq, uint64_t challenge, bool systemBcast, Priority priority);
     void receivedSyncResponse(uint16_t remoteAddr, const SecurityControl &secCtrl, uint8_t* plainApdu);
 
-    bool decrypt(uint8_t* plainApdu, uint16_t plainapduLength, uint16_t srcAddr, uint16_t dstAddr, bool dstAddrIsGroupAddr, uint8_t tpci, uint8_t* secureAsdu, SecurityControl &secCtrl, bool systemBcast);
+    bool decrypt(uint8_t* plainApdu, uint16_t plainapduLength, uint16_t srcAddr, uint16_t dstAddr, bool dstAddrIsGroupAddr, uint8_t tpci, uint8_t* secureAsdu, SecurityControl &secCtrl, bool systemBcast, Priority priority);
     bool secure(uint8_t* buffer, uint16_t service, uint16_t srcAddr, uint16_t dstAddr, bool dstAddrIsGroupAddr, uint8_t tpci, uint8_t* apdu, uint16_t apduLength, const SecurityControl &secCtrl, bool systemBcast);
 
     bool decodeSecureApdu(APDU& secureApdu, APDU& plainApdu, SecurityControl &secCtrl);
@@ -137,13 +138,8 @@ class SecureApplicationLayer :  public ApplicationLayer
     Map<Addr, uint64_t, 1> _pendingOutgoingSyncRequests; // Store challenges for outgoing sync requests
     Map<Addr, uint64_t, 1> _pendingIncomingSyncRequests; // Store challenges for incoming sync requests
 
-    uint64_t _sequenceNumberToolAccess = 50;
-    uint64_t _sequenceNumber = 0;
-
-    uint64_t _lastValidSequenceNumberTool = 0;
-    uint64_t _lastValidSequenceNumber = 0;
-
     SecurityInterfaceObject& _secIfObj;
     DeviceObject& _deviceObj;
+    Platform& _platform;
     AddressTableObject* _addrTab = nullptr;
 };

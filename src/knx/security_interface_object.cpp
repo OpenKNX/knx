@@ -9,8 +9,19 @@
 #include "callback_property.h"
 #include "function_property.h"
 
+// The saved security mode also tells the meaning of PID_TOOL_LAST_VALID_SEQUENCE_NUMBER. Older versions had a second
+// sequence number for sending there and did not set this flag.
+static constexpr uint8_t kSavedSecurityMode = 0x01;
+static constexpr uint8_t kSavedToolLastValid = 0x02;
+
 // Our FDSK. It is never changed from ETS. This is the permanent default tool key that is restored on every factory reset of the device.
-const uint8_t SecurityInterfaceObject::_fdsk[] = { 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F };
+const uint8_t SecurityInterfaceObject::_fdsk[] = {0xFF, 0xEE, 0xDD, 0xCC, 0xBB, 0xAA, 0x99, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, 0x00};
+
+const uint8_t* SecurityInterfaceObject::fdsk()
+{
+    return _fdsk;
+}
+
 uint8_t SecurityInterfaceObject::_secReport[] = { 0x00, 0x00, 0x00 };
 uint8_t SecurityInterfaceObject::_secReportCtrl[] = { 0x00, 0x00, 0x00 };
 
@@ -23,13 +34,21 @@ SecurityInterfaceObject::SecurityInterfaceObject()
             // ReadCallback of PID_LOAD_STATE_CONTROL
             [](SecurityInterfaceObject* obj, uint16_t start, uint8_t count, uint8_t* data) -> uint8_t {
                 if (start == 0)
+                {
+                    // 03_03_07 3.4.4.1: element index 0 answers with the current number of elements (two octets).
+                    // Returning 1 without writing it sent whatever the response buffer happened to hold.
+                    uint16_t currentNoOfElements = 1;
+                    pushWord(currentNoOfElements, data);
                     return 1;
+                }
 
                 data[0] = obj->_state;
                 return 1;
             },
             // WriteCallback of PID_LOAD_STATE_CONTROL
             [](SecurityInterfaceObject* obj, uint16_t start, uint8_t count, const uint8_t* data) -> uint8_t {
+                // see TableObject: drop a short LE_ADDITIONAL_LOAD_CONTROLS write to avoid an OOB read past the payload
+                if (count == 0 || (count < 8 && data[0] == LE_ADDITIONAL_LOAD_CONTROLS)) return 1;
                 obj->loadEvent(data);
                 return 1;
             }),
@@ -81,8 +100,9 @@ SecurityInterfaceObject::SecurityInterfaceObject()
                 resultData[0] = ReturnCodes::GenericError;
                 resultLength = 1;
             }),
-        new DataProperty( PID_P2P_KEY_TABLE, true, PDT_GENERIC_20, 1, ReadLv3 | WriteLv0 ), // written by ETS
-        new DataProperty( PID_GRP_KEY_TABLE, true, PDT_GENERIC_18, 50, ReadLv3 | WriteLv0 ), // written by ETS
+        // P2P is not supported
+        // new DataProperty( PID_P2P_KEY_TABLE, true, PDT_GENERIC_20, 1, ReadLv3 | WriteLv0 ), // written by ETS
+        new DataProperty( PID_GRP_KEY_TABLE, true, PDT_GENERIC_18, KNX_SECURITY_MAX_GROUP_KEYS, ReadLv3 | WriteLv0 ), // written by ETS
         new DataProperty( PID_SECURITY_INDIVIDUAL_ADDRESS_TABLE, true, PDT_GENERIC_08, 32, ReadLv3 | WriteLv0 ), // written by ETS
         new FunctionProperty<SecurityInterfaceObject>(this, PID_SECURITY_FAILURES_LOG,
             // Command Callback of PID_SECURITY_FAILURES_LOG
@@ -155,20 +175,86 @@ SecurityInterfaceObject::SecurityInterfaceObject()
         new DataProperty( PID_SECURITY_REPORT_CONTROL, true, PDT_BINARY_INFORMATION, 1, ReadLv3 | WriteLv0, _secReportCtrl ), // Not implemented
         new DataProperty( PID_SEQUENCE_NUMBER_SENDING, true, PDT_GENERIC_06, 1, ReadLv3 | WriteLv0 ), // Updated by our device accordingly
         new DataProperty( PID_ZONE_KEY_TABLE, true, PDT_GENERIC_19, 1, ReadLv3 | WriteLv0 ), // written by ETS
-        new DataProperty( PID_GO_SECURITY_FLAGS, true, PDT_GENERIC_01, 256, ReadLv3 | WriteLv0 ), // written by ETS
-        new DataProperty( PID_ROLE_TABLE, true, PDT_GENERIC_01, 1, ReadLv3 | WriteLv0 ), // written by ETS
+        new DataProperty( PID_GO_SECURITY_FLAGS, true, PDT_GENERIC_01, KNX_SECURITY_MAX_GROUP_OBJECTS, ReadLv3 | WriteLv0 ), // written by ETS
+        // new DataProperty( PID_ROLE_TABLE, true, PDT_GENERIC_01, 1, ReadLv3 | WriteLv0 ), // written by ETS
         new DataProperty( PID_ERROR_CODE, false, PDT_ENUM8, 1, ReadLv3 | WriteLv0, (uint8_t)E_NO_FAULT),
-        new DataProperty( PID_TOOL_SEQUENCE_NUMBER_SENDING, true, PDT_GENERIC_06, 1, ReadLv3 | WriteLv0 ) // Updated by our device accordingly (non-standardized!)
+        new DataProperty( PID_TOOL_LAST_VALID_SEQUENCE_NUMBER, true, PDT_GENERIC_06, 1, ReadLv3 | WriteLv0 ) // Updated by our device accordingly (non-standardized!)
     };
     initializeProperties(sizeof(properties), properties);
+
+    // Large tables that ETS writes in many telegrams
+    static_cast<DataProperty*>(property(PID_GRP_KEY_TABLE))->allocateAllElements();
+    static_cast<DataProperty*>(property(PID_GO_SECURITY_FLAGS))->allocateAllElements();
+
+    // Access Policies according to KNX 3/5/1 clause 6.3 and AN193.
+    // All other properties keep the default policy 3FF/0CC.
+    property(PID_LOAD_STATE_CONTROL)->policy(Policy::SecCtrl);
+    property(PID_SECURITY_MODE)->policy(Policy::SecCtrl);
+    // property(PID_P2P_KEY_TABLE)->policy(Policy::ToolOnly);
+    property(PID_GRP_KEY_TABLE)->policy(Policy::ToolOnly);
+    property(PID_SECURITY_INDIVIDUAL_ADDRESS_TABLE)->policy(Policy::ToolOnly);
+    property(PID_SECURITY_FAILURES_LOG)->policy(Policy::Log);
+    property(PID_TOOL_KEY)->policy(Policy::ToolWrite);
+    property(PID_SECURITY_REPORT)->policy(Policy::Log);
+    property(PID_SECURITY_REPORT_CONTROL)->policy(Policy::ToolOnly);
+    property(PID_SEQUENCE_NUMBER_SENDING)->policy(Policy::ToolOnly);
+    property(PID_ZONE_KEY_TABLE)->policy(Policy::ToolOnly);
+    property(PID_GO_SECURITY_FLAGS)->policy(Policy::ToolOnly);
+    // property(PID_ROLE_TABLE)->policy(Policy::SecCtrl);                    // 15F/04C (AN193 2.2.4.6)
+    property(PID_TOOL_LAST_VALID_SEQUENCE_NUMBER)->policy(Policy::ToolOnly); // non-standardized, treated like PID_SEQUENCE_NUMBER_SENDING
 }
 
 uint8_t* SecurityInterfaceObject::save(uint8_t* buffer)
 {
+    beginSave();
     buffer = pushByte(_state, buffer);
-    buffer = pushByte(_securityModeEnabled, buffer);
+    buffer = pushByte((_securityModeEnabled ? kSavedSecurityMode : 0) | kSavedToolLastValid, buffer);
+    buffer = InterfaceObject::save(buffer);
+    endSave();
 
-    return InterfaceObject::save(buffer);
+    return buffer;
+}
+
+void SecurityInterfaceObject::saveTo(SaveSink& sink)
+{
+    beginSave();
+    const uint8_t state[] = {(uint8_t)_state, (uint8_t)((_securityModeEnabled ? kSavedSecurityMode : 0) | kSavedToolLastValid)};
+    sink.write(state, sizeof(state));
+    savePropertiesTo(sink);
+    endSave();
+}
+
+void SecurityInterfaceObject::saveExactSequenceNumbers()
+{
+    _saveExact = true;
+}
+
+// The property contains the next sequence number. Only for saving it is set ahead.
+void SecurityInterfaceObject::beginSave()
+{
+    const uint64_t step = _saveExact ? 0 : KNX_SECURITY_SEQUENCE_NUMBER_STEP;
+    _savedSequenceNumber = _nextSequenceNumber + step;
+    writeSequenceNumber(PID_SEQUENCE_NUMBER_SENDING, _savedSequenceNumber);
+    writeSequenceNumber(PID_TOOL_LAST_VALID_SEQUENCE_NUMBER, _lastValidToolSequenceNumber);
+}
+
+void SecurityInterfaceObject::endSave()
+{
+    writeSequenceNumber(PID_SEQUENCE_NUMBER_SENDING, _nextSequenceNumber);
+    _saveRequired = false;
+    _saveExact = false;
+    _toolSavePending = false;
+    _savedOnce = true;
+    _lastSave = millis();
+}
+
+uint64_t SecurityInterfaceObject::readSequenceNumber(PropertyID id)
+{
+    uint8_t seqBytes[6] = {0x00};
+    if (property(id)->read(1, 1, seqBytes) == 0)
+        return 0;
+
+    return sixBytesToUInt64(seqBytes);
 }
 
 const uint8_t* SecurityInterfaceObject::restore(const uint8_t* buffer)
@@ -177,11 +263,36 @@ const uint8_t* SecurityInterfaceObject::restore(const uint8_t* buffer)
     buffer = popByte(state, buffer);
     _state = (LoadState)state;
 
-    uint8_t securityModeEnabled = 0;
-    buffer = popByte(securityModeEnabled, buffer);
-    _securityModeEnabled = securityModeEnabled;
+    uint8_t savedFlags = 0;
+    buffer = popByte(savedFlags, buffer);
+    _securityModeEnabled = (savedFlags & kSavedSecurityMode) != 0;
 
-    return InterfaceObject::restore(buffer);
+    buffer = InterfaceObject::restore(buffer);
+
+    uint64_t sending = readSequenceNumber(PID_SEQUENCE_NUMBER_SENDING);
+    const uint64_t tool = readSequenceNumber(PID_TOOL_LAST_VALID_SEQUENCE_NUMBER);
+    if (savedFlags & kSavedToolLastValid)
+    {
+        _lastValidToolSequenceNumber = tool;
+    }
+    else
+    {
+        // Saved by an older version: this was the sequence number for sending with the tool key.
+        // Continue with the higher one, so that no number is used twice with the same key.
+        if (tool > sending)
+            sending = tool;
+        _lastValidToolSequenceNumber = 0;
+        writeSequenceNumber(PID_TOOL_LAST_VALID_SEQUENCE_NUMBER, 0);
+    }
+
+    if (sending != 0)
+    {
+        _nextSequenceNumber = sending;
+        _savedSequenceNumber = sending; // nothing left: the first secure telegram requires a new save
+        writeSequenceNumber(PID_SEQUENCE_NUMBER_SENDING, sending);
+    }
+
+    return buffer;
 }
 
 uint16_t SecurityInterfaceObject::saveSize()
@@ -351,13 +462,38 @@ void SecurityInterfaceObject::errorCode(ErrorCode errorCode)
 
 void SecurityInterfaceObject::masterReset(EraseCode eraseCode, uint8_t channel)
 {
-    if (eraseCode == FactoryReset)
-    {
-        // TODO handle different erase codes
-        println("Factory reset of security interface object requested.");
-        setSecurityMode(false);
-        property(PID_TOOL_KEY)->write(1, 1, _fdsk);
-    }
+    if (!isFactoryReset(eraseCode))
+        return;
+
+    println("Factory reset of security interface object requested.");
+    setSecurityMode(false);
+    loadState(LS_UNLOADED);
+
+    // clearTable(PID_P2P_KEY_TABLE);
+    clearTable(PID_GRP_KEY_TABLE);
+    clearTable(PID_SECURITY_INDIVIDUAL_ADDRESS_TABLE);
+    clearTable(PID_ZONE_KEY_TABLE);
+    clearTable(PID_GO_SECURITY_FLAGS);
+    // clearTable(PID_ROLE_TABLE);
+    property(PID_TOOL_KEY)->write(1, 1, _fdsk);
+
+    // The sequence number for sending and the last valid one of the tool are kept on purpose: the FDSK is the same after
+    // every factory reset. Starting again would reuse sequence numbers with the same key and accept old telegrams.
+}
+
+void SecurityInterfaceObject::clearTable(PropertyID id)
+{
+    const uint16_t elements = getNumberOfElements(id);
+    if (elements == 0)
+        return;
+
+    // A property with a single element can not be emptied, so always overwrite the content too
+    const uint8_t zero[20] = {0}; // largest element: PDT_GENERIC_20
+    for (uint16_t i = 1; i <= elements; i++)
+        property(id)->write(i, 1, zero);
+
+    const uint8_t noElements[2] = {0};
+    property(id)->write(0, 1, noElements);
 }
 
 const uint8_t* SecurityInterfaceObject::toolKey()
@@ -367,37 +503,38 @@ const uint8_t* SecurityInterfaceObject::toolKey()
     return toolKey;
 }
 
-const uint8_t* SecurityInterfaceObject::p2pKey(uint16_t addressIndex)
-{
-    if (!isLoaded())
-        return nullptr;
-
-    // Get number of entries for this property
-    uint16_t numElements = getNumberOfElements(PID_P2P_KEY_TABLE);
-
-    if (numElements > 0)
-    {
-        uint8_t elementSize = propertySize(PID_P2P_KEY_TABLE);
-
-        // Search for address index
-        uint8_t entry[elementSize]; // 2 bytes index + keysize (16 bytes) + 2 bytes(roles) = 20 bytes
-        for (int i = 1; i <= numElements; i++)
-        {
-            property(PID_P2P_KEY_TABLE)->read(i, 1, entry);
-            uint16_t index = (entry[0] << 8) | entry[1];
-            if (index > addressIndex)
-            {
-                return nullptr;
-            }
-            if (index == addressIndex)
-            {
-                return propertyData(PID_P2P_KEY_TABLE, i) + sizeof(index);
-            }
-        }
-    }
-
-    return nullptr;
-}
+// P2P is not supported
+// const uint8_t* SecurityInterfaceObject::p2pKey(uint16_t addressIndex)
+// {
+//     if (!isLoaded())
+//         return nullptr;
+//
+//     // Get number of entries for this property
+//     uint16_t numElements = getNumberOfElements(PID_P2P_KEY_TABLE);
+//
+//     if (numElements > 0)
+//     {
+//         uint8_t elementSize = propertySize(PID_P2P_KEY_TABLE);
+//
+//         // Search for address index
+//         uint8_t entry[elementSize]; // 2 bytes index + keysize (16 bytes) + 2 bytes(roles) = 20 bytes
+//         for (int i = 1; i <= numElements; i++)
+//         {
+//             property(PID_P2P_KEY_TABLE)->read(i, 1, entry);
+//             uint16_t index = (entry[0] << 8) | entry[1];
+//             if (index > addressIndex)
+//             {
+//                 return nullptr;
+//             }
+//             if (index == addressIndex)
+//             {
+//                 return propertyData(PID_P2P_KEY_TABLE, i) + sizeof(index);
+//             }
+//         }
+//     }
+//
+//     return nullptr;
+// }
 
 const uint8_t* SecurityInterfaceObject::groupKey(uint16_t addressIndex)
 {
@@ -457,19 +594,73 @@ uint16_t SecurityInterfaceObject::indAddressIndex(uint16_t indAddr)
     return 0;
 }
 
-void SecurityInterfaceObject::setSequenceNumber(bool toolAccess, uint64_t seqNum)
+uint64_t SecurityInterfaceObject::sequenceNumber()
+{
+    return _nextSequenceNumber;
+}
+
+void SecurityInterfaceObject::setSequenceNumber(uint64_t seqNum)
+{
+    // Save early enough, so that the numbers do not run out until the save is done
+    static constexpr uint64_t kSaveMargin = 100;
+
+    _nextSequenceNumber = seqNum;
+    if (seqNum + kSaveMargin >= _savedSequenceNumber)
+        _saveRequired = true;
+
+    writeSequenceNumber(PID_SEQUENCE_NUMBER_SENDING, seqNum);
+}
+
+// Only used for writing over the bus
+void SecurityInterfaceObject::writeProperty(PropertyID id, uint16_t start, uint8_t* data, uint8_t& count)
+{
+    if (id != PID_SEQUENCE_NUMBER_SENDING)
+    {
+        InterfaceObject::writeProperty(id, start, data, count);
+        return;
+    }
+
+    // 0 is not a valid sequence number
+    if (start != 1 || count != 1 || sixBytesToUInt64(data) == 0)
+    {
+        count = 0;
+        return;
+    }
+
+    // The new value is used immediately, also for the response to this write
+    setSequenceNumber(sixBytesToUInt64(data));
+    _saveRequired = true; // the value in the flash can be higher than the new one
+}
+
+uint64_t SecurityInterfaceObject::getLastValidToolSequenceNumber()
+{
+    return _lastValidToolSequenceNumber;
+}
+
+void SecurityInterfaceObject::setLastValidToolSequenceNumber(uint64_t seqNum)
+{
+    _lastValidToolSequenceNumber = seqNum;
+    writeSequenceNumber(PID_TOOL_LAST_VALID_SEQUENCE_NUMBER, seqNum);
+    _toolSavePending = true;
+    _toolLastChange = millis();
+}
+
+bool SecurityInterfaceObject::saveRequired()
+{
+    if (_saveRequired)
+        return true;
+
+    // Not with every telegram of the tool: one save after the tool has finished
+    return _toolSavePending
+        && millis() - _toolLastChange >= KNX_SECURITY_TOOL_SAVE_DELAY
+        && (!_savedOnce || millis() - _lastSave >= KNX_SECURITY_TOOL_SAVE_INTERVAL);
+}
+
+void SecurityInterfaceObject::writeSequenceNumber(PropertyID id, uint64_t seqNum)
 {
     uint8_t seqBytes[6] = {0x00};
     sixBytesFromUInt64(seqNum, seqBytes);
-
-    if (toolAccess)
-    {
-        property(PID_TOOL_SEQUENCE_NUMBER_SENDING)->write(1, 1, seqBytes);
-    }
-    else
-    {
-        property(PID_SEQUENCE_NUMBER_SENDING)->write(1, 1, seqBytes);
-    }
+    property(id)->write(1, 1, seqBytes);
 }
 
 uint16_t SecurityInterfaceObject::getNumberOfElements(PropertyID propId)

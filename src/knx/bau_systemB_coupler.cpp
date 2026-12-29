@@ -7,7 +7,7 @@ BauSystemBCoupler::BauSystemBCoupler(Platform& platform) :
     BauSystemB(platform),
     _platform(platform),
 #ifdef USE_DATASECURE
-    _appLayer(_deviceObj, _secIfObj, *this),
+    _appLayer(_deviceObj, _secIfObj, *this, platform),
 #else
     _appLayer(*this),
 #endif
@@ -30,8 +30,11 @@ ApplicationLayer& BauSystemBCoupler::applicationLayer()
 void BauSystemBCoupler::loop()
 {
     _transLayer.loop();
+    processPendingRestart();
 #ifdef USE_DATASECURE
     _appLayer.loop();
+    if (_secIfObj.saveRequired())
+        _memory.writeMemory();
 #endif
 }
 
@@ -56,5 +59,21 @@ void BauSystemBCoupler::doMasterReset(EraseCode eraseCode, uint8_t channel)
 
 #ifdef USE_DATASECURE
     _secIfObj.masterReset(eraseCode, channel);
+#endif
+}
+
+void BauSystemBCoupler::beforeRestartSave()
+{
+#ifdef USE_DATASECURE
+    _secIfObj.saveExactSequenceNumbers();
+#endif
+}
+
+bool BauSystemBCoupler::securityModeEnabled()
+{
+#ifdef USE_DATASECURE
+    return _secIfObj.isSecurityModeEnabled();
+#else
+    return false;
 #endif
 }

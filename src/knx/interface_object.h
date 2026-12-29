@@ -205,6 +205,11 @@ class InterfaceObject : public SaveRestore
      */
     virtual void initializeProperties(size_t propertiesSize, Property** properties);
 
+    /**
+     * Writes the same octets as InterfaceObject::save() to the sink, without a buffer for the whole object.
+     */
+    void savePropertiesTo(SaveSink& sink);
+
     Property** _properties = nullptr;
     uint8_t _propertyCount = 0;
 };

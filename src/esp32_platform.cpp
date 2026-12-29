@@ -3,6 +3,7 @@
 #ifdef ARDUINO_ARCH_ESP32
 #include <Arduino.h>
 #include <EEPROM.h>
+#include <esp_random.h>
 
 #include "knx/bits.h"
 
@@ -53,6 +54,11 @@ uint32_t Esp32Platform::uniqueSerialNumber()
     uint32_t upperId = (chipid >> 32) & 0xFFFFFFFF;
     uint32_t lowerId = (chipid & 0xFFFFFFFF);
     return (upperId ^ lowerId);
+}
+
+uint64_t Esp32Platform::randomNumber()
+{
+    return ((uint64_t)esp_random() << 32) | esp_random();
 }
 
 void Esp32Platform::restart()

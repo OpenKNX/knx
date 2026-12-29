@@ -58,7 +58,7 @@ typedef void (*GroupObjectUpdatedHandler)(GroupObject& go);
 /**
  * This class represents a single group object. In german they are called "Kommunikationsobjekt" or "KO".
  */
-class GroupObject
+class GroupObject final
 {
     friend class GroupObjectTableObject;
     GroupObject(const GroupObject& other) = delete;
@@ -68,9 +68,10 @@ class GroupObject
      */
     GroupObject();
     /**
-     * The destructor.
+     * The destructor. Not virtual on purpose: a virtual method costs 4 bytes of heap for each group object.
+     * Do not derive from this class.
      */
-    virtual ~GroupObject();
+    ~GroupObject();
     // config flags from ETS
     /**
      * Check if the update flag (U) was set. (A-flag in german)
@@ -314,9 +315,13 @@ class GroupObject
 
     size_t asapValueSize(uint8_t code) const;
     size_t goSize();
+    void freeData();
+    // There may be thousands of group objects: mind the padding when changing the order.
+    // _data points into the common block of the table (see GroupObjectTableObject), or to an own block if the
+    // value got larger than configured (see recalculateDataLength).
+    uint8_t* _data = 0;
     uint16_t _asap = 0;
     ComFlagEx _commFlagEx;
-    uint8_t* _data = 0;
     uint8_t _dataLength = 0;
 #ifndef SMALL_GROUPOBJECT
     GroupObjectUpdatedHandler _updateHandler;

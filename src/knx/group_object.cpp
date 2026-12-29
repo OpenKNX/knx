@@ -22,8 +22,14 @@ GroupObject::GroupObject()
 
 GroupObject::~GroupObject()
 {
-    if (_data)
+    freeData();
+}
+
+void GroupObject::freeData()
+{
+    if (_data != nullptr && (_table == nullptr || !_table->isCommonValue(_data)))
         delete[] _data;
+    _data = nullptr;
 }
 
 bool GroupObject::responseUpdateEnable()
@@ -291,8 +297,7 @@ void GroupObject::recalculateDataLength(const Dpt& type)
     if (_commFlagEx.uninitialized && dataLength > _dataLength)
     {
         _dataLength = dataLength;
-        if (_data)
-            delete[] _data;
+        freeData();
         uint8_t sizeInMemory = (type.mainGroup == 16) ? dataLength + 1 : dataLength;
         _data = new uint8_t[sizeInMemory];
         memset(_data, 0, sizeInMemory);
@@ -303,6 +308,8 @@ bool GroupObject::valueNoSend(const KNXValue& value, const Dpt& type)
 {
     if (_commFlagEx.uninitialized)
         recalculateDataLength(type);
+    else if (type.dataLength() > _dataLength)
+        return false; // does not fit, it would overwrite the value of the next group object
     const bool encodingDone = KNX_Encode_Value(value, _data, _dataLength, type);
 
     // initialize on succesful conversion only
@@ -321,6 +328,9 @@ bool GroupObject::valueNoSendCompare(const KNXValue& value, const Dpt& type)
     }
     else
     {
+        if (type.dataLength() > _dataLength)
+            return false; // does not fit
+
         // convert new value to given DPT
         uint8_t newData[_dataLength];
         memset(newData, 0, _dataLength);

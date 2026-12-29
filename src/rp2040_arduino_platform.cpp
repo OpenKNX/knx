@@ -34,6 +34,7 @@ For usage of KNX-IP you have to define either
 #include <EEPROM.h>            // EEPROM emulation in flash, part of Earl E Philhowers Pi Pico Arduino support
 #include <hardware/flash.h>    // from Pico SDK
 #include <hardware/watchdog.h> // from Pico SDK
+#include <pico/rand.h>         // from Pico SDK
 #include <pico/unique_id.h>    // from Pico SDK
 
 #define FLASHPTR ((uint8_t*)XIP_BASE + KNX_FLASH_OFFSET)
@@ -66,6 +67,11 @@ RP2040ArduinoPlatform::RP2040ArduinoPlatform(TPUart::Interface::Abstract* interf
 #endif
 }
 
+uint64_t RP2040ArduinoPlatform::randomNumber()
+{
+    return get_rand_64();
+}
+
 uint32_t RP2040ArduinoPlatform::uniqueSerialNumber()
 {
     pico_unique_board_id_t id; // 64Bit unique serial number
@@ -90,7 +96,7 @@ uint32_t RP2040ArduinoPlatform::uniqueSerialNumber()
 void RP2040ArduinoPlatform::restart()
 {
     println("restart");
-    watchdog_reboot(0, 0, 0);
+    watchdog_reboot(0, 0, 1000);
 }
 
 #ifdef USE_RP2040_EEPROM_EMULATION

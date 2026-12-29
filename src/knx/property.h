@@ -10,6 +10,7 @@
 #pragma once
 
 #include <stdint.h>
+#include "access_policy.h"
 #include "save_restore.h"
 
 /** The data type of a property. */
@@ -175,7 +176,7 @@ enum PropertyID
     PID_ZONE_KEY_TABLE = 60,                    // Security keys used for securing zone addressing communication
     PID_GO_SECURITY_FLAGS = 61,                 // Defines the required security requirements for each group object
     PID_ROLE_TABLE = 62,                        // Role table
-    PID_TOOL_SEQUENCE_NUMBER_SENDING = 250,     // Sequence Number used for the next outgoing secure communication (Tool Access only, non-standardized!)
+    PID_TOOL_LAST_VALID_SEQUENCE_NUMBER = 250,  // Last valid Sequence Number received with Tool Access (non-standardized!)
 
     /** Router Object */
     PID_MEDIUM_STATUS = 51,
@@ -269,6 +270,8 @@ class Property : public SaveRestore
     PropertyDataType Type() const;
     uint16_t MaxElements() const;
     uint8_t Access() const;
+    const AccessPolicy& policy() const;
+    void policy(const AccessPolicy& policy);
     uint8_t ElementSize() const;
     virtual uint8_t read(uint16_t start, uint8_t count, uint8_t* data) const = 0;
     virtual uint8_t write(uint16_t start, uint8_t count, const uint8_t* data) = 0;
@@ -296,4 +299,5 @@ class Property : public SaveRestore
     PropertyDataType _type;
     uint16_t _maxElements;
     uint8_t _access;
+    AccessPolicy _policy = Policy::Default;
 };

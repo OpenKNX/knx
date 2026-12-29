@@ -96,6 +96,22 @@ const uint8_t* TableObject::restore(const uint8_t* buffer)
     return InterfaceObject::restore(buffer);
 }
 
+void TableObject::masterReset(EraseCode eraseCode, uint8_t channel)
+{
+    if (!isFactoryReset(eraseCode))
+        return;
+
+    loadState(LS_UNLOADED);
+
+    // Independent of the previous state: also a table that was only partly loaded has memory
+    if (_data && !_staticTableAdr)
+    {
+        _memory.freeMemory(_data);
+        _data = 0;
+        _size = 0;
+    }
+}
+
 uint32_t TableObject::tableReference()
 {
     return (uint32_t)_memory.toRelative(_data);

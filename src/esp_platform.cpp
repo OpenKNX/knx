@@ -40,6 +40,11 @@ uint32_t EspPlatform::uniqueSerialNumber()
     return ESP.getChipId();
 }
 
+uint64_t EspPlatform::randomNumber()
+{
+    return ((uint64_t)ESP.random() << 32) | ESP.random();
+}
+
 void EspPlatform::restart()
 {
     println("restart");
