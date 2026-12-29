@@ -45,6 +45,7 @@ public:
   SecurityInterfaceObject();
 
   void masterReset(EraseCode eraseCode, uint8_t channel) override;
+  void writeProperty(PropertyID id, uint16_t start, uint8_t* data, uint8_t& count) override;
 
   bool isSecurityModeEnabled();
 

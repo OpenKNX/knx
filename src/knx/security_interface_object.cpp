@@ -611,6 +611,27 @@ void SecurityInterfaceObject::setSequenceNumber(uint64_t seqNum)
     writeSequenceNumber(PID_SEQUENCE_NUMBER_SENDING, seqNum);
 }
 
+// Only used for writing over the bus
+void SecurityInterfaceObject::writeProperty(PropertyID id, uint16_t start, uint8_t* data, uint8_t& count)
+{
+    if (id != PID_SEQUENCE_NUMBER_SENDING)
+    {
+        InterfaceObject::writeProperty(id, start, data, count);
+        return;
+    }
+
+    // 0 is not a valid sequence number
+    if (start != 1 || count != 1 || sixBytesToUInt64(data) == 0)
+    {
+        count = 0;
+        return;
+    }
+
+    // The new value is used immediately, also for the response to this write
+    setSequenceNumber(sixBytesToUInt64(data));
+    _saveRequired = true; // the value in the flash can be higher than the new one
+}
+
 uint64_t SecurityInterfaceObject::getLastValidToolSequenceNumber()
 {
     return _lastValidToolSequenceNumber;
