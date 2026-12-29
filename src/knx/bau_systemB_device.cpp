@@ -90,6 +90,7 @@ void BauSystemBDevice::sendNextGroupTelegram()
 
         SecurityControl goSecurity;
         goSecurity.toolAccess = false; // Secured group communication never uses the toolkey. ETS knows all keys, also the group keys.
+        goSecurity.systemBroadcast = false;
 
 #ifdef USE_DATASECURE
         // Get security flags from Security Interface Object for this group object

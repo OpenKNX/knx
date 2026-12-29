@@ -230,6 +230,7 @@ struct SecurityControl
 {
     bool toolAccess;
     DataSecurity dataSecurity;
+    bool systemBroadcast; // SBC flag of the SCF, a response has to use the same value as the request
 };
 
 enum RestartType

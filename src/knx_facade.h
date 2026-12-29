@@ -406,7 +406,7 @@ template <class P, class B> class KnxFacade : private SaveRestore
 
     void restart(uint16_t individualAddress)
     {
-        SecurityControl sc = {false, None};
+        SecurityControl sc = {false, None, false};
         _bau.restartRequest(individualAddress, sc);
     }
 

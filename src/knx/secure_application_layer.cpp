@@ -792,6 +792,7 @@ bool SecureApplicationLayer::decrypt(uint8_t* plainApdu, uint16_t plainApduLengt
     }
 
     secCtrl.toolAccess = toolAccess;
+    secCtrl.systemBroadcast = systemBroadcast;
     secCtrl.dataSecurity = authOnly ? DataSecurity::Auth : DataSecurity::AuthConf;
 
     bool syncReq = service == kSecureSyncRequest;
@@ -1216,7 +1217,8 @@ bool SecureApplicationLayer::createSecureApdu(APDU& plainApdu, APDU& secureApdu,
     uint16_t dstAddress = plainApdu.frame().destinationAddress();
     bool isDstAddrGroupAddr = plainApdu.frame().addressType() == GroupAddress;
     // Same as in decodeSecureApdu: the flag is 0 on a system broadcast, so compare it.
-    bool isSystemBroadcast = plainApdu.frame().systemBroadcast() == SysBroadcast;
+    // A response also has to repeat the SBC flag of the request, even if it is not sent as system broadcast.
+    bool isSystemBroadcast = secCtrl.systemBroadcast || plainApdu.frame().systemBroadcast() == SysBroadcast;
     uint8_t tpci = 0x00;
     if (isConnected())
     {
